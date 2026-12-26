@@ -1,1 +1,30 @@
-{"name":"Adunanza","short_name":"Adunanza","start_url":"/","display":"standalone","background_color":"#20252a","theme_color":"#497d91"}
+{
+  "id": "/",
+  "name": "Adunanza",
+  "short_name": "Adunanza",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#202b2f",
+  "theme_color": "#264b55",
+  "icons": [
+    {
+      "src": "/static/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "/static/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/static/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

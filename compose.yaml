@@ -6,6 +6,8 @@ services:
     environment:
       ADUNANZA_ADMIN_NAME: "${ADUNANZA_ADMIN_NAME:-admin}"
       ADUNANZA_ADMIN_PASSWORD: "${ADUNANZA_ADMIN_PASSWORD:-}"
+      ADUNANZA_UPLOAD_BYTES: "${ADUNANZA_UPLOAD_BYTES:-67108864}"
+      ADUNANZA_SECURE_COOKIE: "${ADUNANZA_SECURE_COOKIE:-false}"
     volumes:
       - data:/data
     restart: unless-stopped

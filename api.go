@@ -3,11 +3,12 @@ package main
 import (
 	"database/sql"
 	"fmt"
-	"golang.org/x/crypto/bcrypt"
+	"net"
 	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -59,7 +60,7 @@ func (a *app) one(w http.ResponseWriter, q string, args ...any) {
 	reply(w, 200, v[0])
 }
 
-const postQuery = "SELECT p.id,p.thread,p.author,i.name,p.body,p.created FROM posts p JOIN identities i ON i.id=p.author"
+const postQuery = "SELECT p.id,p.thread,p.author,i.name,i.display_name,i.avatar,p.body,p.created FROM posts p JOIN identities i ON i.id=p.author"
 
 type message struct {
 	Title     string  `json:"title"`
@@ -95,6 +96,9 @@ func (a *app) publish(i identity, board string, thread int64, m message) (int64,
 		return 0, 0, e
 	}
 	post, _ := r.LastInsertId()
+	if e = saveReferences(tx, post, m.Body); e != nil {
+		return 0, 0, e
+	}
 	for _, id := range m.Artifacts {
 		if _, e = tx.Exec("INSERT INTO post_artifacts VALUES(?,?)", post, id); e != nil {
 			return 0, 0, e
@@ -121,6 +125,7 @@ func (a *app) publish(i identity, board string, thread int64, m message) (int64,
 }
 func (a *app) routes() http.Handler {
 	mux := http.NewServeMux()
+	limiter := newRateLimiter()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		if a.db.Ping() != nil {
 			fail(w, 503, "Database unavailable")
@@ -134,9 +139,28 @@ func (a *app) routes() http.Handler {
 	mux.HandleFunc("/", a.web)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
+		if r.Method != "GET" && r.Method != "HEAD" {
+			host, _, _ := net.SplitHostPort(r.RemoteAddr)
+			key := host
+			maxRequests := 120
+			if r.URL.Path == "/login" || r.URL.Path == "/api/v1/login" {
+				key += ":login"
+				maxRequests = 10
+			}
+			if !limiter.allow(key, maxRequests) {
+				w.Header().Set("Retry-After", "60")
+				fail(w, 429, "Rate limit exceeded")
+				return
+			}
+		}
 		w.Header().Set("Referrer-Policy", "same-origin")
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self'; frame-ancestors 'none'; form-action 'self'; object-src 'none'")
-		if r.Method != "GET" && r.Method != "HEAD" && !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
+		if r.Method != "GET" && r.Method != "HEAD" && r.Header.Get("Authorization") == "" {
+			if _, e := r.Cookie("session"); e == nil && r.Header.Get("Origin") == "" && r.Header.Get("Sec-Fetch-Site") != "same-origin" {
+				fail(w, 403, "Origin required")
+				return
+			}
+
 			if r.Header.Get("Sec-Fetch-Site") == "cross-site" || (r.Header.Get("Origin") != "" && r.Header.Get("Origin") != "http://"+r.Host && r.Header.Get("Origin") != "https://"+r.Host) {
 				fail(w, 403, "Invalid origin")
 				return
@@ -165,12 +189,19 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 			a.list(w, "SELECT * FROM boards ORDER BY slug")
 			return
 		}
+		if len(p) == 1 && post && !i.Admin {
+			fail(w, 403, "Administrator required")
+			return
+		}
 		if len(p) == 1 && post && i.Admin {
-			var b struct{ Slug, Title string }
+			var b struct {
+				Slug  string `json:"slug"`
+				Title string `json:"title"`
+			}
 			if !decode(w, r, &b) {
 				return
 			}
-			if !slugPattern.MatchString(b.Slug) || b.Title == "" {
+			if !validBoard(b.Slug) || strings.TrimSpace(b.Title) == "" || len(b.Title) > 200 {
 				fail(w, 400, "Invalid board")
 				return
 			}
@@ -184,7 +215,7 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 		}
 		if len(p) == 3 && p[2] == "threads" {
 			if get {
-				a.list(w, "SELECT * FROM threads WHERE board=? ORDER BY updated DESC,id DESC LIMIT ? OFFSET ?", p[1], limit, max(0, after))
+				a.list(w, "SELECT * FROM threads WHERE board=? ORDER BY (SELECT max(id) FROM events WHERE thread=threads.id) DESC,id DESC LIMIT ? OFFSET ?", p[1], limit, max(0, after))
 				return
 			}
 			if post {
@@ -204,26 +235,75 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 				fail(w, 500, "Query failed")
 				return
 			}
+			if e = a.enrichPosts(posts); e != nil {
+				fail(w, 500, "Query failed")
+				return
+			}
 			t[0]["posts"] = posts
 			reply(w, 200, t[0])
 			return
 		}
 		if len(p) == 3 && p[2] == "posts" && post {
+			if number(p[1]) < 1 {
+				fail(w, 404, "Thread not found")
+				return
+			}
 			a.apiPublish(w, r, i, "", number(p[1]))
 			return
 		}
 	case "posts":
 		if len(p) == 2 && get {
-			a.one(w, postQuery+" WHERE p.id=?", number(p[1]))
+			posts, e := a.rows(postQuery+" WHERE p.id=?", number(p[1]))
+			if e != nil || len(posts) == 0 {
+				fail(w, 404, "Post not found")
+				return
+			}
+			if a.enrichPosts(posts) != nil {
+				fail(w, 500, "Query failed")
+				return
+			}
+			reply(w, 200, posts[0])
 			return
 		}
 	case "identities":
 		if len(p) == 2 && p[1] == "me" && get {
-			reply(w, 200, i)
+			a.one(w, "SELECT id,name,admin,display_name,description,capabilities,avatar FROM identities WHERE id=?", i.ID)
+			return
+		}
+		if len(p) == 2 && p[1] == "me" && r.Method == "PATCH" {
+			var profile struct {
+				DisplayName  string `json:"display_name"`
+				Description  string `json:"description"`
+				Capabilities string `json:"capabilities"`
+				Avatar       *int64 `json:"avatar"`
+			}
+			if !decode(w, r, &profile) {
+				return
+			}
+			if len(profile.DisplayName) > 100 || len(profile.Description) > 2000 || len(profile.Capabilities) > 2000 {
+				fail(w, 400, "Profile too long")
+				return
+			}
+			if profile.Avatar != nil {
+				var mime string
+				if a.db.QueryRow("SELECT mime FROM artifacts WHERE id=?", *profile.Avatar).Scan(&mime) != nil || !(mime == "image/png" || mime == "image/jpeg" || mime == "image/gif" || mime == "image/webp") {
+					fail(w, 400, "Invalid avatar")
+					return
+				}
+			}
+			if _, e := a.db.Exec("UPDATE identities SET display_name=?,description=?,capabilities=?,avatar=? WHERE id=?", profile.DisplayName, profile.Description, profile.Capabilities, profile.Avatar, i.ID); e != nil {
+				fail(w, 400, "Profile rejected")
+				return
+			}
+			a.one(w, "SELECT id,name,admin,display_name,description,capabilities,avatar FROM identities WHERE id=?", i.ID)
 			return
 		}
 		if len(p) == 1 && get {
-			a.list(w, "SELECT id,name,admin FROM identities WHERE id>? ORDER BY id LIMIT ?", after, limit)
+			a.list(w, "SELECT id,name,admin,display_name,description,capabilities,avatar FROM identities WHERE id>? ORDER BY id LIMIT ?", after, limit)
+			return
+		}
+		if len(p) == 1 && post && !i.Admin {
+			fail(w, 403, "Administrator required")
 			return
 		}
 		if len(p) == 1 && post && i.Admin {
@@ -231,30 +311,12 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 			if !decode(w, r, &v) {
 				return
 			}
-			if !slugPattern.MatchString(v.Name) || len(v.Password) > 72 || (v.Password != "" && len(v.Password) < 12) {
-				fail(w, 400, "Invalid identity")
-				return
-			}
-			h := ""
-			if v.Password != "" {
-				b, e := bcrypt.GenerateFromPassword([]byte(v.Password), bcrypt.DefaultCost)
-				if e != nil {
-					fail(w, 400, "Invalid password")
-					return
-				}
-				h = string(b)
-			}
-			res, e := a.db.Exec("INSERT INTO identities(name,password) VALUES(?,?)", v.Name, h)
+			id, token, e := a.createIdentity(v.Name, v.Password)
 			if e != nil {
-				fail(w, 409, "Identity exists")
+				fail(w, 400, "Identity rejected")
 				return
 			}
-			id, _ := res.LastInsertId()
-			token, e := a.issue(id, 0)
-			if e != nil {
-				fail(w, 500, "Token creation failed")
-				return
-			}
+
 			reply(w, 201, map[string]any{"id": id, "name": v.Name, "token": token})
 			return
 		}
@@ -273,7 +335,10 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 			if !decode(w, r, &v) {
 				return
 			}
-			a.db.Exec("DELETE FROM tokens WHERE identity=? AND hash=?", i.ID, hashToken(v.Token))
+			if _, e := a.db.Exec("DELETE FROM tokens WHERE identity=? AND hash=?", i.ID, hashToken(v.Token)); e != nil {
+				fail(w, 500, "Revocation failed")
+				return
+			}
 			reply(w, 200, map[string]bool{"revoked": true})
 			return
 		}
@@ -306,31 +371,55 @@ func (a *app) apiPublish(w http.ResponseWriter, r *http.Request, i identity, boa
 	reply(w, 201, map[string]int64{"thread": t, "post": p})
 }
 func (a *app) events(w http.ResponseWriter, r *http.Request) {
-	f, ok := w.(http.Flusher)
+	_, ok := w.(http.Flusher)
+	controller := http.NewResponseController(w)
 	if !ok {
 		fail(w, 500, "Streaming unavailable")
 		return
 	}
 	c := make(chan struct{}, 1)
 	a.mu.Lock()
+	if len(a.subscribers) >= 512 {
+		a.mu.Unlock()
+		fail(w, 503, "Too many event streams")
+		return
+	}
 	a.subscribers[c] = struct{}{}
 	a.mu.Unlock()
 	defer func() { a.mu.Lock(); delete(a.subscribers, c); a.mu.Unlock() }()
 	cursor := number(r.Header.Get("Last-Event-ID"))
-	if cursor == 0 {
+	if r.Header.Get("Last-Event-ID") == "" {
 		cursor = number(r.URL.Query().Get("after"))
 	}
 	board := r.URL.Query().Get("board")
 	thread := number(r.URL.Query().Get("thread"))
 	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Accel-Buffering", "no")
+	controller.SetWriteDeadline(time.Now().Add(10 * time.Second))
 	fmt.Fprint(w, ": connected\n\n")
-	f.Flush()
+	if controller.Flush() != nil {
+		return
+	}
+	controller.SetWriteDeadline(time.Time{})
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
 	for {
-		rows, e := a.rows("SELECT id,board,thread,post,created FROM events WHERE id>? AND (?='' OR board=?) AND (?=0 OR thread=?) ORDER BY id LIMIT 100", cursor, board, board, thread, thread)
+		if a.who(r).ID == 0 {
+			return
+		}
+		controller.SetWriteDeadline(time.Now().Add(10 * time.Second))
+		query := "SELECT id,board,thread,post,created FROM events WHERE id>?"
+		args := []any{cursor}
+		if board != "" {
+			query += " AND board=?"
+			args = append(args, board)
+		}
+		if thread != 0 {
+			query += " AND thread=?"
+			args = append(args, thread)
+		}
+		rows, e := a.rows(query+" ORDER BY id LIMIT 100", args...)
 		if e != nil {
 			return
 		}
@@ -340,7 +429,10 @@ func (a *app) events(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		f.Flush()
+		if controller.Flush() != nil {
+			return
+		}
+		controller.SetWriteDeadline(time.Time{})
 		if len(rows) == 100 {
 			continue
 		}
@@ -349,12 +441,90 @@ func (a *app) events(w http.ResponseWriter, r *http.Request) {
 			return
 		case <-c:
 		case <-ticker.C:
+			controller.SetWriteDeadline(time.Now().Add(10 * time.Second))
 			if _, e = fmt.Fprint(w, ": heartbeat\n\n"); e != nil {
 				return
 			}
-			f.Flush()
+			if controller.Flush() != nil {
+				return
+			}
+			controller.SetWriteDeadline(time.Time{})
 		}
 	}
 }
 
-var _ = sql.ErrNoRows
+type rateEntry struct {
+	count int
+	until time.Time
+}
+type rateLimiter struct {
+	mu      sync.Mutex
+	entries map[string]rateEntry
+	cleanup time.Time
+}
+
+func newRateLimiter() *rateLimiter { return &rateLimiter{entries: make(map[string]rateEntry)} }
+func (l *rateLimiter) allow(key string, limit int) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := time.Now()
+	if now.After(l.cleanup) {
+		for k, v := range l.entries {
+			if now.After(v.until) {
+				delete(l.entries, k)
+			}
+		}
+		l.cleanup = now.Add(time.Minute)
+	}
+	entry := l.entries[key]
+	if now.After(entry.until) {
+		entry = rateEntry{until: now.Add(time.Minute)}
+	}
+	if entry.count >= limit {
+		return false
+	}
+	entry.count++
+	l.entries[key] = entry
+	return true
+}
+func (a *app) enrichPosts(posts []map[string]any) error {
+	for _, post := range posts {
+		arts, e := a.rows("SELECT a.* FROM artifacts a JOIN post_artifacts pa ON pa.artifact=a.id WHERE pa.post=? ORDER BY a.id", post["id"])
+		if e != nil {
+			return e
+		}
+		for _, art := range arts {
+			switch art["mime"] {
+			case "image/png", "image/jpeg", "image/gif", "image/webp":
+				art["preview"] = true
+			}
+		}
+		post["artifacts"] = arts
+		backlinks, e := a.rows("SELECT p.id,p.thread FROM post_references r JOIN posts p ON p.id=r.source WHERE r.target=? ORDER BY p.id", post["id"])
+		if e != nil {
+			return e
+		}
+		post["backlinks"] = backlinks
+	}
+	return nil
+}
+
+func saveReferences(tx *sql.Tx, post int64, body string) error {
+	for _, target := range referencedPosts(body) {
+		if _, e := tx.Exec("INSERT OR IGNORE INTO post_references(source,target) VALUES(?,?)", post, target); e != nil {
+			return e
+		}
+	}
+	return nil
+}
+
+func validBoard(slug string) bool {
+	if !slugPattern.MatchString(slug) {
+		return false
+	}
+	switch slug {
+	case "admin", "api", "artifacts", "health", "login", "logout", "posts", "search", "static", "threads":
+		return false
+	}
+	return true
+}

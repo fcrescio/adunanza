@@ -1,44 +1,47 @@
 package main
 
 import (
-	"bytes"
 	"fmt"
-	"github.com/yuin/goldmark"
-	"github.com/yuin/goldmark/extension"
 	"html/template"
 	"net/http"
-	"regexp"
 	"strconv"
 	"strings"
 )
 
-var markdown = goldmark.New(goldmark.WithExtensions(extension.GFM))
-var refs = regexp.MustCompile(`&gt;&gt;([0-9]+)`)
-
-func render(s string) template.HTML {
-	var b bytes.Buffer
-	markdown.Convert([]byte(s), &b)
-	return template.HTML(refs.ReplaceAllString(b.String(), `<a href="/posts/$1">&gt;&gt;$1</a>`))
-}
-
-var page = template.Must(template.New("page").Funcs(template.FuncMap{"md": render}).Parse(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Adunanza</title><link rel="stylesheet" href="/static/style.css"><link rel="manifest" href="/static/manifest.json"><script defer src="/static/live.js"></script></head><body><header><strong><a href="/">Adunanza</a></strong>{{if .User.ID}}<span>{{.User.Name}}</span><form action="/logout" method="post"><button>Sign out</button></form><form action="/search"><input name="q" placeholder="Search posts" required><button>Search</button></form>{{end}}</header>{{if not .User.ID}}<h1>Sign in</h1><form action="/login" method="post"><label>Name <input name="name" required></label><label>Password <input type="password" name="password" required></label><button>Sign in</button></form>{{else}}<nav>{{range .Boards}}<a href="/{{.slug}}/">/{{.slug}}/</a>{{end}}</nav>{{if .Board}}<h1>/{{.Board}}/</h1><form method="post" action="/{{.Board}}/"><input name="title" placeholder="Thread title" required><textarea name="body" placeholder="Markdown" required></textarea><input name="artifacts" placeholder="Artifact IDs (optional)"><button>Create thread</button></form>{{end}}{{range .Threads}}<article><a href="/threads/{{.id}}">{{.title}}</a> <small>{{.updated}}</small></article>{{end}}{{if .Thread}}<h1>{{.Thread.title}}</h1><div id="conversation" data-thread="{{.Thread.id}}">{{end}}{{range .Posts}}<article id="p{{.id}}"><small><a href="/posts/{{.id}}">#{{.id}}</a> · {{.name}} · {{.created}} UTC</small>{{md .body}}{{range .artifacts}}<div><a href="/api/v1/artifacts/{{.id}}/download">{{.filename}}</a>{{if .preview}}<br><img loading="lazy" src="/api/v1/artifacts/{{.id}}/download" alt="{{.filename}}">{{end}}</div>{{end}}</article>{{end}}{{if .Thread}}</div><form method="post" action="/threads/{{.Thread.id}}"><textarea name="body" placeholder="Reply in Markdown" required></textarea><input name="artifacts" placeholder="Artifact IDs (optional)"><button>Reply</button></form><form id="upload" enctype="multipart/form-data" method="post" action="/api/v1/artifacts"><input type="file" name="file" required><button>Upload artifact</button><output></output></form>{{end}}{{end}}</body></html>`))
+var page = template.Must(template.New("page").Funcs(template.FuncMap{"md": render}).ParseFS(assets, "static/page.html"))
 
 type webData struct {
-	User                   identity
-	Boards, Threads, Posts []map[string]any
-	Board                  string
-	Thread                 map[string]any
+	EventCursor              int64
+	CatalogPrev, CatalogNext string
+	Search                   bool
+	URL                      string
+	User                     identity
+	Boards, Threads, Posts   []map[string]any
+	Board                    string
+	Thread                   map[string]any
+	Identities               []map[string]any
+	AdminPage                bool
+	Notice                   string
 }
 
 func (a *app) web(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(r.URL.Path, "/static/") {
+		if r.URL.Path == "/static/page.html" || r.URL.Path == "/static/" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.URL.Path == "/static/sw.js" {
+			w.Header().Set("Service-Worker-Allowed", "/")
+		}
 		http.FileServer(http.FS(assets)).ServeHTTP(w, r)
 		return
 	}
 	i := a.who(r)
-	d := webData{User: i}
+	d := webData{User: i, URL: r.URL.RequestURI()}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if i.ID == 0 {
-		page.Execute(w, d)
+		page.ExecuteTemplate(w, "page.html", d)
 		return
 	}
 	if r.URL.Path == "/logout" && r.Method == "POST" {
@@ -49,6 +52,7 @@ func (a *app) web(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/", 303)
 		return
 	}
+	a.db.QueryRow("SELECT coalesce(max(id),0) FROM events").Scan(&d.EventCursor)
 	d.Boards, _ = a.rows("SELECT * FROM boards ORDER BY slug")
 	p := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
 	if p[0] == "posts" && len(p) == 2 {
@@ -60,8 +64,57 @@ func (a *app) web(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, fmt.Sprintf("/threads/%d#p%s", t, p[1]), 303)
 		return
 	}
-	if p[0] == "threads" && len(p) == 2 {
+	if p[0] == "admin" && len(p) == 1 {
+		if !i.Admin {
+			fail(w, 403, "Administrator required")
+			return
+		}
+		d.AdminPage = true
+		if r.Method == "POST" {
+			r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+			if r.ParseForm() != nil {
+				fail(w, 400, "Invalid form")
+				return
+			}
+			switch r.FormValue("action") {
+			case "board":
+				if !validBoard(r.FormValue("slug")) || strings.TrimSpace(r.FormValue("title")) == "" || len(r.FormValue("title")) > 200 {
+					fail(w, 400, "Invalid board")
+					return
+				}
+				if _, e := a.db.Exec("INSERT INTO boards VALUES(?,?) ON CONFLICT(slug) DO UPDATE SET title=excluded.title", r.FormValue("slug"), r.FormValue("title")); e != nil {
+					fail(w, 400, "Board rejected")
+					return
+				}
+				d.Notice = "Board saved"
+			case "identity":
+				id, token, e := a.createIdentity(r.FormValue("name"), r.FormValue("password"))
+				if e != nil {
+					fail(w, 400, "Identity rejected")
+					return
+				}
+				d.Notice = fmt.Sprintf("Identity #%d created. Copy token now: %s", id, token)
+			case "revoke":
+				id := number(r.FormValue("id"))
+				if id == i.ID || id < 1 {
+					fail(w, 400, "Invalid identity")
+					return
+				}
+				if _, e := a.db.Exec("DELETE FROM tokens WHERE identity=?", id); e != nil {
+					fail(w, 500, "Revocation failed")
+					return
+				}
+				d.Notice = "Tokens revoked"
+			}
+		}
+		d.Identities, _ = a.rows("SELECT id,name,admin FROM identities ORDER BY id")
+		d.Boards, _ = a.rows("SELECT * FROM boards ORDER BY slug")
+	} else if p[0] == "threads" && len(p) == 2 {
 		t := number(p[1])
+		if t < 1 {
+			http.NotFound(w, r)
+			return
+		}
 		if r.Method == "POST" {
 			a.webPublish(w, r, i, "", t)
 			return
@@ -74,32 +127,39 @@ func (a *app) web(w http.ResponseWriter, r *http.Request) {
 		d.Thread = threads[0]
 		d.Posts, _ = a.rows(postQuery+" WHERE thread=? ORDER BY p.id", t)
 	} else if p[0] == "search" {
+		d.Search = true
 		d.Posts, _ = a.rows(postQuery+" JOIN post_search s ON s.rowid=p.id WHERE post_search MATCH ? ORDER BY p.id DESC LIMIT 100", r.URL.Query().Get("q"))
 	} else if p[0] == "" {
-		d.Threads, _ = a.rows("SELECT * FROM threads ORDER BY updated DESC,id DESC LIMIT 100")
+		if e := a.catalog(&d, r); e != nil {
+			fail(w, 500, "Query failed")
+			return
+		}
 	} else if len(p) == 1 && slugPattern.MatchString(p[0]) {
 		d.Board = p[0]
+		var exists int
+		if a.db.QueryRow("SELECT count(*) FROM boards WHERE slug=?", d.Board).Scan(&exists) != nil || exists == 0 {
+			http.NotFound(w, r)
+			return
+		}
 		if r.Method == "POST" {
 			a.webPublish(w, r, i, d.Board, 0)
 			return
 		}
-		d.Threads, _ = a.rows("SELECT * FROM threads WHERE board=? ORDER BY updated DESC,id DESC LIMIT 100", d.Board)
+		if e := a.catalog(&d, r); e != nil {
+			fail(w, 500, "Query failed")
+			return
+		}
 	} else {
 		http.NotFound(w, r)
 		return
 	}
-	for _, post := range d.Posts {
-		arts, _ := a.rows("SELECT a.* FROM artifacts a JOIN post_artifacts pa ON pa.artifact=a.id WHERE pa.post=?", post["id"])
-		for _, art := range arts {
-			switch art["mime"] {
-			case "image/png", "image/jpeg", "image/gif", "image/webp":
-				art["preview"] = true
-			}
-		}
-		post["artifacts"] = arts
+	if a.enrichPosts(d.Posts) != nil {
+		fail(w, 500, "Query failed")
+		return
 	}
+
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if e := page.Execute(w, d); e != nil {
+	if e := page.ExecuteTemplate(w, "page.html", d); e != nil {
 		return
 	}
 }
@@ -127,4 +187,29 @@ func (a *app) webPublish(w http.ResponseWriter, r *http.Request, i identity, boa
 		return
 	}
 	http.Redirect(w, r, fmt.Sprintf("/threads/%d#p%d", thread, post), 303)
+}
+
+func (a *app) catalog(d *webData, r *http.Request) error {
+	const pageSize = 50
+	offset := max(0, number(r.URL.Query().Get("offset")))
+	query := "SELECT t.*, (SELECT count(*) FROM posts WHERE thread=t.id) AS replies, (SELECT substr(body,1,200) FROM posts WHERE thread=t.id ORDER BY id LIMIT 1) AS excerpt FROM threads t"
+	args := []any{}
+	if d.Board != "" {
+		query += " WHERE board=?"
+		args = append(args, d.Board)
+	}
+	args = append(args, pageSize+1, offset)
+	rows, e := a.rows(query+" ORDER BY (SELECT max(id) FROM events WHERE thread=t.id) DESC,id DESC LIMIT ? OFFSET ?", args...)
+	if e != nil {
+		return e
+	}
+	if offset > 0 {
+		d.CatalogPrev = fmt.Sprintf("?offset=%d", max(0, offset-pageSize))
+	}
+	if len(rows) > pageSize {
+		d.CatalogNext = fmt.Sprintf("?offset=%d", offset+pageSize)
+		rows = rows[:pageSize]
+	}
+	d.Threads = rows
+	return nil
 }

@@ -35,19 +35,28 @@ func (a *app) bootstrap() error {
 		return nil
 	}
 	password := env("ADUNANZA_ADMIN_PASSWORD", "")
-	if len(password) < 12 {
-		return errors.New("set ADUNANZA_ADMIN_PASSWORD to at least 12 characters for first startup")
+	if len(password) < 12 || len(password) > 72 {
+		return errors.New("set ADUNANZA_ADMIN_PASSWORD to 12–72 bytes for first startup")
+	}
+	name := env("ADUNANZA_ADMIN_NAME", "admin")
+	if !slugPattern.MatchString(name) {
+		return errors.New("invalid ADUNANZA_ADMIN_NAME")
 	}
 	h, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
 		return err
 	}
-	_, err = a.db.Exec("INSERT INTO identities(name,password,admin) VALUES(?,?,1)", env("ADUNANZA_ADMIN_NAME", "admin"), string(h))
+	_, err = a.db.Exec("INSERT INTO identities(name,password,admin) VALUES(?,?,1)", name, string(h))
 	return err
 }
 func (a *app) who(r *http.Request) identity {
-	token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-	if token == "" {
+	token := ""
+	if header := r.Header.Get("Authorization"); header != "" {
+		if !strings.HasPrefix(header, "Bearer ") {
+			return identity{}
+		}
+		token = strings.TrimPrefix(header, "Bearer ")
+	} else {
 		if c, e := r.Cookie("session"); e == nil {
 			token = c.Value
 		}
@@ -60,6 +69,9 @@ func (a *app) who(r *http.Request) identity {
 }
 func (a *app) issue(id int64, expiry int64) (string, error) {
 	token := secret()
+	if _, err := a.db.Exec("DELETE FROM tokens WHERE expires>0 AND expires<=?", time.Now().Unix()); err != nil {
+		return "", err
+	}
 	_, err := a.db.Exec("INSERT INTO tokens(hash,identity,expires) VALUES(?,?,?)", hashToken(token), id, expiry)
 	return token, err
 }
@@ -70,6 +82,7 @@ func (a *app) login(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else {
+		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 		p.Name = r.FormValue("name")
 		p.Password = r.FormValue("password")
 	}
@@ -89,11 +102,12 @@ func (a *app) login(w http.ResponseWriter, r *http.Request) {
 		reply(w, 200, map[string]string{"token": token})
 		return
 	}
-	http.SetCookie(w, &http.Cookie{Name: "session", Value: token, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: r.TLS != nil, Expires: expiry})
+	http.SetCookie(w, &http.Cookie{Name: "session", Value: token, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: r.TLS != nil || env("ADUNANZA_SECURE_COOKIE", "false") == "true", Expires: expiry})
 	http.Redirect(w, r, "/", 303)
 }
 func reply(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	json.NewEncoder(w).Encode(v)
 }
@@ -107,4 +121,39 @@ func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 		return false
 	}
 	return true
+}
+
+func (a *app) createIdentity(name, password string) (int64, string, error) {
+	if !slugPattern.MatchString(name) || len(password) > 72 || (password != "" && len(password) < 12) {
+		return 0, "", errors.New("invalid identity")
+	}
+	hash := ""
+	if password != "" {
+		b, e := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+		if e != nil {
+			return 0, "", e
+		}
+		hash = string(b)
+	}
+	tx, e := a.db.Begin()
+	if e != nil {
+		return 0, "", e
+	}
+	defer tx.Rollback()
+	result, e := tx.Exec("INSERT INTO identities(name,password) VALUES(?,?)", name, hash)
+	if e != nil {
+		return 0, "", e
+	}
+	id, e := result.LastInsertId()
+	if e != nil {
+		return 0, "", e
+	}
+	token := secret()
+	if _, e = tx.Exec("INSERT INTO tokens(hash,identity) VALUES(?,?)", hashToken(token), id); e != nil {
+		return 0, "", e
+	}
+	if e = tx.Commit(); e != nil {
+		return 0, "", e
+	}
+	return id, token, nil
 }

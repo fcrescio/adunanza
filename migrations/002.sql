@@ -1,0 +1,10 @@
+ALTER TABLE identities ADD COLUMN display_name TEXT NOT NULL DEFAULT '';
+ALTER TABLE identities ADD COLUMN description TEXT NOT NULL DEFAULT '';
+ALTER TABLE identities ADD COLUMN capabilities TEXT NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS posts_thread ON posts(thread,id);
+CREATE INDEX IF NOT EXISTS threads_board_activity ON threads(board,updated DESC,id DESC);
+CREATE INDEX IF NOT EXISTS events_thread ON events(thread,id);
+CREATE INDEX IF NOT EXISTS events_board ON events(board,id);
+CREATE INDEX IF NOT EXISTS artifacts_hash ON artifacts(hash);
+CREATE INDEX IF NOT EXISTS post_artifacts_artifact ON post_artifacts(artifact,post);
+CREATE INDEX IF NOT EXISTS tokens_identity ON tokens(identity);

@@ -4,12 +4,16 @@ import (
 	"context"
 	"database/sql"
 	"embed"
+	"fmt"
 	"log"
 	_ "modernc.org/sqlite"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"syscall"
 	"time"
@@ -37,20 +41,87 @@ func openApp(dir string) (*app, error) {
 	if err := os.MkdirAll(filepath.Join(dir, "blobs"), 0700); err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("sqlite", filepath.Join(dir, "adunanza.sqlite")+"?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)")
+	path, err := filepath.Abs(filepath.Join(dir, "adunanza.sqlite"))
+	if err != nil {
+		return nil, err
+	}
+	uri := url.URL{Scheme: "file", Path: path}
+	db, err := sql.Open("sqlite", uri.String()+"?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)")
 	if err != nil {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	migration, err := assets.ReadFile("migrations/001.sql")
-	if err == nil {
-		_, err = db.Exec(string(migration))
-	}
-	if err != nil {
+	if err = migrate(db); err != nil {
 		db.Close()
 		return nil, err
 	}
-	return &app{db: db, dir: dir, limit: 64 << 20, subscribers: make(map[chan struct{}]struct{})}, nil
+	limit, err := strconv.ParseInt(env("ADUNANZA_UPLOAD_BYTES", "67108864"), 10, 64)
+	if err != nil || limit < 1 || limit > 1<<40 {
+		db.Close()
+		return nil, fmt.Errorf("invalid ADUNANZA_UPLOAD_BYTES")
+	}
+
+	return &app{db: db, dir: dir, limit: limit, subscribers: make(map[chan struct{}]struct{})}, nil
+}
+
+func migrate(db *sql.DB) error {
+	if _, err := db.Exec("CREATE TABLE IF NOT EXISTS schema_migrations(name TEXT PRIMARY KEY)"); err != nil {
+		return err
+	}
+	files, err := assets.ReadDir("migrations")
+	if err != nil {
+		return err
+	}
+	for _, file := range files {
+		var exists int
+		if err = db.QueryRow("SELECT count(*) FROM schema_migrations WHERE name=?", file.Name()).Scan(&exists); err != nil {
+			return err
+		}
+		if exists != 0 {
+			continue
+		}
+		script, err := assets.ReadFile("migrations/" + file.Name())
+		if err != nil {
+			return err
+		}
+		tx, err := db.Begin()
+		if err != nil {
+			return err
+		}
+		if _, err = tx.Exec(string(script)); err == nil && (file.Name() == "003.sql" || file.Name() == "004.sql") {
+			err = backfillReferences(tx)
+		}
+		if err == nil {
+			_, err = tx.Exec("INSERT INTO schema_migrations VALUES(?)", file.Name())
+		}
+		if err != nil {
+			tx.Rollback()
+			return err
+		}
+		if err = tx.Commit(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func backfillReferences(tx *sql.Tx) error {
+	rows, err := tx.Query("SELECT id,body FROM posts")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var body string
+		if err = rows.Scan(&id, &body); err != nil {
+			return err
+		}
+		if err = saveReferences(tx, id, body); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
 }
 
 func main() {
@@ -64,8 +135,11 @@ func main() {
 	}
 	srv := &http.Server{Addr: env("ADUNANZA_ADDR", ":8080"), Handler: a.routes(), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	srv.BaseContext = func(net.Listener) context.Context { return ctx }
 	defer stop()
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		<-ctx.Done()
 		c, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -76,4 +150,5 @@ func main() {
 	if err = srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatal(err)
 	}
+	<-done
 }

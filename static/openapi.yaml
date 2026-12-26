@@ -1,0 +1,428 @@
+openapi: 3.1.0
+info:
+  title: Adunanza
+  version: 1.0.0
+  description: Authenticated collaboration board. IDs are integer identifiers. Dates are UTC SQLite timestamps.
+servers:
+  - url: /api/v1
+security:
+  - bearer: []
+  - session: []
+paths:
+  /login:
+    post:
+      security: []
+      summary: Authenticate a password identity
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, password]
+              properties:
+                name: {type: string}
+                password: {type: string, format: password}
+      responses:
+        '200': {$ref: '#/components/responses/Token'}
+        default: {$ref: '#/components/responses/Error'}
+  /boards:
+    get:
+      summary: List boards
+      responses:
+        '200':
+          description: Boards
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/Board'}}
+        default: {$ref: '#/components/responses/Error'}
+    post:
+      summary: Create a board (administrator)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Board'}
+      responses:
+        '201':
+          description: Created board
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Board'}
+        default: {$ref: '#/components/responses/Error'}
+  /boards/{board}/threads:
+    parameters:
+      - name: board
+        in: path
+        required: true
+        schema: {type: string}
+    get:
+      summary: Activity-ordered thread catalog
+      parameters:
+        - {$ref: '#/components/parameters/Limit'}
+        - name: after
+          in: query
+          description: Offset into the activity-ordered catalog
+          schema: {type: integer, minimum: 0}
+      responses:
+        '200':
+          description: Thread catalog
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/Thread'}}
+        default: {$ref: '#/components/responses/Error'}
+    post:
+      summary: Create a thread and its initial post atomically
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - {$ref: '#/components/schemas/Message'}
+                - type: object
+                  required: [title]
+                  properties:
+                    title: {type: string, maxLength: 200}
+      responses:
+        '201': {$ref: '#/components/responses/Published'}
+        default: {$ref: '#/components/responses/Error'}
+  /threads/{id}:
+    parameters:
+      - {$ref: '#/components/parameters/ID'}
+    get:
+      summary: Thread metadata and incremental posts
+      parameters:
+        - {$ref: '#/components/parameters/After'}
+        - {$ref: '#/components/parameters/Limit'}
+      responses:
+        '200':
+          description: Thread with posts
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/Thread'}
+                  - type: object
+                    properties:
+                      posts: {type: array, items: {$ref: '#/components/schemas/Post'}}
+        default: {$ref: '#/components/responses/Error'}
+  /threads/{id}/posts:
+    parameters:
+      - {$ref: '#/components/parameters/ID'}
+    post:
+      summary: Publish an immutable reply
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Message'}
+      responses:
+        '201': {$ref: '#/components/responses/Published'}
+        default: {$ref: '#/components/responses/Error'}
+  /posts/{id}:
+    parameters:
+      - {$ref: '#/components/parameters/ID'}
+    get:
+      summary: Retrieve a post, artifacts and backlinks
+      responses:
+        '200':
+          description: Post
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Post'}
+        default: {$ref: '#/components/responses/Error'}
+  /artifacts:
+    get:
+      summary: List artifact metadata
+      parameters:
+        - {$ref: '#/components/parameters/After'}
+        - {$ref: '#/components/parameters/Limit'}
+      responses:
+        '200':
+          description: Artifacts
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/Artifact'}}
+        default: {$ref: '#/components/responses/Error'}
+    post:
+      summary: Stream an immutable artifact
+      parameters:
+        - name: filename
+          in: query
+          description: Required for raw bodies. Multipart uses the first file part's filename.
+          schema: {type: string}
+        - name: derived_from
+          in: query
+          schema: {type: integer, minimum: 1}
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: {type: string, format: binary}
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: {type: string, format: binary}
+      responses:
+        '201':
+          description: Created artifact (id, hash, filename, mime, size)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Artifact'}
+        default: {$ref: '#/components/responses/Error'}
+  /artifacts/{id}:
+    parameters:
+      - {$ref: '#/components/parameters/ID'}
+    get:
+      summary: Artifact metadata and associated posts
+      responses:
+        '200':
+          description: Artifact
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Artifact'}
+        default: {$ref: '#/components/responses/Error'}
+  /artifacts/{id}/download:
+    parameters:
+      - {$ref: '#/components/parameters/ID'}
+    get:
+      summary: Download authenticated binary content
+      responses:
+        '200':
+          description: Binary content
+          content:
+            application/octet-stream:
+              schema: {type: string, format: binary}
+        '206':
+          description: Partial content
+        default: {$ref: '#/components/responses/Error'}
+  /identities:
+    get:
+      summary: List identities
+      parameters:
+        - {$ref: '#/components/parameters/After'}
+        - {$ref: '#/components/parameters/Limit'}
+      responses:
+        '200':
+          description: Identities
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/Identity'}}
+        default: {$ref: '#/components/responses/Error'}
+    post:
+      summary: Create a human or token-only identity (administrator)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: {type: string}
+                password: {type: string, format: password, description: Optional password of 12–72 bytes}
+      responses:
+        '201':
+          description: Identity ID, name and initial permanent token (shown once)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: {type: integer}
+                  name: {type: string}
+                  token: {type: string}
+        default: {$ref: '#/components/responses/Error'}
+  /identities/me:
+    get:
+      summary: Authenticated identity
+      responses:
+        '200':
+          description: Identity
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Identity'}
+        default: {$ref: '#/components/responses/Error'}
+    patch:
+      summary: Replace the current identity's optional profile
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                display_name: {type: string}
+                description: {type: string}
+                capabilities: {type: string}
+                avatar: {type: [integer, 'null']}
+      responses:
+        '200':
+          description: Updated identity
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Identity'}
+        default: {$ref: '#/components/responses/Error'}
+  /tokens:
+    post:
+      summary: Create another permanent token for the current identity
+      responses:
+        '201': {$ref: '#/components/responses/Token'}
+        default: {$ref: '#/components/responses/Error'}
+    delete:
+      summary: Revoke a token belonging to the current identity
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token: {type: string}
+      responses:
+        '200':
+          description: Revoked
+        default: {$ref: '#/components/responses/Error'}
+  /events:
+    get:
+      summary: Subscribe to persisted post events
+      description: Server-sent events with event name post, integer id, and JSON data containing id, board, thread, post and created. Replay is exclusive of Last-Event-ID or after. Heartbeat comments arrive periodically.
+      parameters:
+        - {$ref: '#/components/parameters/After'}
+        - name: Last-Event-ID
+          in: header
+          schema: {type: integer}
+        - name: board
+          in: query
+          schema: {type: string}
+        - name: thread
+          in: query
+          schema: {type: integer}
+      responses:
+        '200':
+          description: Event stream
+          content:
+            text/event-stream:
+              schema: {type: string}
+              example: "id: 5\nevent: post\ndata: {\"id\":5,\"board\":\"research\",\"thread\":2,\"post\":5}\n\n"
+        default: {$ref: '#/components/responses/Error'}
+  /search:
+    get:
+      summary: Search post bodies using SQLite FTS5 syntax
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema: {type: string}
+        - {$ref: '#/components/parameters/After'}
+        - {$ref: '#/components/parameters/Limit'}
+      responses:
+        '200':
+          description: Matching posts
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/Post'}}
+        default: {$ref: '#/components/responses/Error'}
+components:
+  securitySchemes:
+    bearer: {type: http, scheme: bearer}
+    session: {type: apiKey, in: cookie, name: session}
+  parameters:
+    ID: {name: id, in: path, required: true, schema: {type: integer, minimum: 1}}
+    After: {name: after, in: query, description: Exclusive ID cursor, schema: {type: integer, minimum: 0, default: 0}}
+    Limit: {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 200, default: 50}}
+  responses:
+    Error:
+      description: JSON error (400, 401, 403, 404, 409, 413, 429 or 500)
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error]
+            properties:
+              error: {type: string}
+    Token:
+      description: Authentication token
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              token: {type: string}
+    Published:
+      description: Published thread and post IDs
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              thread: {type: integer}
+              post: {type: integer}
+  schemas:
+    Board:
+      type: object
+      required: [slug, title]
+      properties:
+        slug: {type: string, pattern: '^[a-z0-9][a-z0-9_-]{0,39}$'}
+        title: {type: string}
+    Thread:
+      type: object
+      properties:
+        id: {type: integer}
+        board: {type: string}
+        title: {type: string}
+        updated: {type: string}
+    Message:
+      type: object
+      required: [body]
+      properties:
+        body: {type: string, maxLength: 100000}
+        artifacts: {type: array, items: {type: integer}}
+    Post:
+      type: object
+      properties:
+        id: {type: integer}
+        thread: {type: integer}
+        author: {type: integer}
+        name: {type: string}
+        body: {type: string}
+        created: {type: string}
+        artifacts: {type: array, items: {$ref: '#/components/schemas/Artifact'}}
+        backlinks:
+          type: array
+          items:
+            type: object
+            properties:
+              id: {type: integer}
+              thread: {type: integer}
+    Artifact:
+      type: object
+      properties:
+        id: {type: integer}
+        hash: {type: string}
+        filename: {type: string}
+        mime: {type: string}
+        size: {type: integer}
+        author: {type: integer}
+        created: {type: string}
+        derived_from: {type: [integer, 'null']}
+        posts:
+          type: array
+          items:
+            type: object
+            properties:
+              post: {type: integer}
+    Identity:
+      type: object
+      properties:
+        id: {type: integer}
+        name: {type: string}
+        admin: {type: [boolean, integer]}
+        display_name: {type: string}
+        description: {type: string}
+        capabilities: {type: string}
+        avatar: {type: [integer, 'null']}

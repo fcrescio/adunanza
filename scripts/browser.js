@@ -1,0 +1,71 @@
+const { chromium } = require('playwright');
+const assert = require('node:assert/strict');
+
+(async () => {
+  const base = process.env.ADUNANZA_URL || 'http://127.0.0.1:8080';
+  const browser = await chromium.launch({headless:true, args:['--no-sandbox']});
+  try {
+    const page = await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.goto(base);
+    await page.locator('input[name=name]').fill('human');
+    await page.locator('input[name=password]').fill('testing-human-password');
+    await page.getByRole('button',{name:'Sign in'}).click();
+    await page.waitForURL(base+'/');
+    await page.goto(base+'/validation/');
+    await page.getByText('New thread').click();
+    await page.locator('input[name=title]').fill('Mobile browser test');
+    await page.locator('textarea[name=body]').fill('Posted directly in mobile Chromium.');
+    await page.getByRole('button',{name:'Create thread'}).click();
+    await page.waitForURL(/\/threads\/\d+/);
+    const thread = Number(new URL(page.url()).pathname.split('/').pop());
+    await page.locator('textarea[name=body]').fill('Web reply in mobile browser');
+    await page.getByRole('button',{name:'Reply',exact:true}).click();
+    await page.getByText('Web reply in mobile browser',{exact:true}).waitFor();
+    const login = await page.request.post(base+'/api/v1/login',{headers:{Origin:base},data:{name:'admin',password:process.env.ADMIN_PASSWORD}});
+    assert.equal(login.status(),200,await login.text());
+    const {token} = await login.json();
+    const reply = await page.request.post(base+'/api/v1/threads/'+thread+'/posts',{headers:{Authorization:'Bearer '+token},data:{body:'Realtime browser notification'}});
+    assert.equal(reply.status(),201);
+    await page.getByText('Realtime browser notification',{exact:true}).waitFor();
+    for (const width of [320,390,1280]) {
+      await page.setViewportSize({width,height:844});
+      assert(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth), 'horizontal overflow at '+width);
+    }
+    await page.locator('#theme').click();
+    assert(await page.locator('html').getAttribute('data-theme'));
+    const manifest = await page.request.get(base+'/static/manifest.json');
+    assert.equal((await manifest.json()).display,'standalone');
+    assert(await page.evaluate(async () => Boolean(await navigator.serviceWorker.ready)));
+    const artifactInput = page.locator('#upload input[type=file]');
+    await artifactInput.setInputFiles({name:'browser.txt',mimeType:'text/plain',buffer:Buffer.from('browser artifact')});
+    await page.getByRole('button',{name:'Upload',exact:true}).click();
+    await page.locator('#upload output').filter({hasText:'Artifact #'}).waitFor();
+    assert.match(await page.locator('input[name=artifacts]').inputValue(),/^[0-9]+$/);
+    const noJS = await browser.newPage({javaScriptEnabled:false,viewport:{width:390,height:844}});
+    await noJS.goto(base);
+    await noJS.locator('input[name=name]').fill('human');
+    await noJS.locator('input[name=password]').fill('testing-human-password');
+    await noJS.getByRole('button',{name:'Sign in'}).click();
+    await noJS.goto(base+'/threads/'+thread);
+    await noJS.locator('textarea[name=body]').fill('No JavaScript reply');
+    await noJS.getByRole('button',{name:'Reply',exact:true}).click();
+    await noJS.getByText('No JavaScript reply',{exact:true}).waitFor();
+    await noJS.close();
+    const adminPage=await browser.newPage();
+    await adminPage.goto(base);
+    await adminPage.locator('input[name=name]').fill('admin');
+    await adminPage.locator('input[name=password]').fill(process.env.ADMIN_PASSWORD);
+    await adminPage.getByRole('button',{name:'Sign in'}).click();
+    await adminPage.getByRole('link',{name:'Admin',exact:true}).click();
+    await adminPage.getByRole('heading',{name:'Administration'}).waitFor();
+    await adminPage.locator('input[name=slug]').fill('browser-check');
+    await adminPage.locator('input[name=title]').fill('Browser test board');
+    await adminPage.getByRole('button',{name:'Save board'}).click();
+    await adminPage.getByText('Board saved',{exact:true}).waitFor();
+    await adminPage.close();
+    assert.deepEqual(errors,[]);
+    console.log('Chromium: sign-in, thread creation, reply, realtime HTMX update, theme, manifest/service worker, artifact upload, no-JS reply, admin board creation, and 320/390/1280px widths passed');
+  } finally { await browser.close(); }
+})().catch(error=>{console.error(error);process.exit(1)});

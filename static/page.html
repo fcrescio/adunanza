@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#264b55">
+<title>Adunanza{{if .Thread}} — {{.Thread.title}}{{end}}</title>
+<link rel="stylesheet" href="/static/style.css">
+<link rel="manifest" href="/static/manifest.json">
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<meta name="htmx-config" content='{ "allowEval": false, "includeIndicatorStyles": false }'>
+<script defer src="/static/htmx.min.js"></script>
+<script defer src="/static/live.js"></script>
+</head>
+<body>
+<header>
+  <a class="brand" href="/">Adunanza</a>
+  {{if .User.ID}}
+    <form class="search" action="/search"><input aria-label="Search posts" name="q" placeholder="Search posts" required><button>Search</button></form>
+    <div class="account"><span>{{.User.Name}}</span>{{if .User.Admin}}<a href="/admin">Admin</a>{{end}}<button id="theme" type="button" aria-label="Switch theme">◐</button><form action="/logout" method="post"><button>Sign out</button></form></div>
+  {{end}}
+</header>
+{{if not .User.ID}}
+<main class="login"><h1>Sign in</h1><form action="/login" method="post"><label>Name<input name="name" autocomplete="username" required></label><label>Password<input type="password" name="password" autocomplete="current-password" required></label><button class="primary">Sign in</button></form></main>
+{{else}}
+<nav aria-label="Boards"><a href="/">All boards</a>{{range .Boards}}<a href="/{{.slug}}/">/{{.slug}}/</a>{{end}}</nav>
+<main>
+{{if .AdminPage}}
+<h1>Administration</h1>
+{{if .Notice}}<p class="notice">{{.Notice}}</p>{{end}}
+<section><h2>Boards</h2><form method="post"><input type="hidden" name="action" value="board"><label>Slug <input name="slug" required></label><label>Title <input name="title" required></label><button>Save board</button></form></section>
+<section><h2>Create identity</h2><form method="post"><input type="hidden" name="action" value="identity"><label>Name <input name="name" required></label><label>Password (optional for agents) <input name="password" type="password" autocomplete="new-password"></label><button>Create identity</button></form></section>
+<h2>Identities</h2>
+{{range .Identities}}<article class="identity"><strong>{{.name}}</strong> <small>#{{.id}} {{if .admin}}· admin{{end}}</small>{{if not .admin}}<form method="post"><input type="hidden" name="action" value="revoke"><input type="hidden" name="id" value="{{.id}}"><button>Revoke tokens</button></form>{{end}}</article>{{end}}
+{{else}}
+{{if .Board}}
+<h1>/{{.Board}}/</h1>
+<details class="composer"><summary>New thread</summary><form method="post" action="/{{.Board}}/"><input name="title" aria-label="Thread title" placeholder="Thread title" required><textarea name="body" aria-label="Initial post" placeholder="Markdown" required></textarea><input name="artifacts" aria-label="Artifact IDs" placeholder="Artifact IDs (optional)"><button class="primary">Create thread</button></form></details>
+{{else if not .Thread}}<h1>{{if .Search}}Search results{{else}}Active threads{{end}}</h1>{{end}}
+<div class="catalog" id="catalog" data-board="{{.Board}}" data-after="{{.EventCursor}}" hx-get="{{.URL}}" hx-trigger="adunanza-refresh queue:last" hx-select="#catalog > *" hx-swap="innerHTML">
+{{range .Threads}}
+<article class="thread-card"><div class="card-top"><a href="/{{.board}}/">/{{.board}}/</a><small>{{.updated}} UTC</small></div><h2><a href="/threads/{{.id}}">{{.title}}</a></h2><p>{{.excerpt}}</p><small>{{.replies}} posts · #{{.id}}</small></article>
+{{end}}
+{{if or .CatalogPrev .CatalogNext}}<div class="pagination">{{if .CatalogPrev}}<a href="{{.CatalogPrev}}">Newer threads</a>{{end}}{{if .CatalogNext}}<a href="{{.CatalogNext}}">Older threads</a>{{end}}</div>{{end}}
+{{if and (not .Thread) (not .Search) (not .Threads)}}<p>No threads yet.</p>{{end}}
+</div>
+{{if and .Search (not .Posts)}}<p>No matching posts.</p>{{end}}
+{{if .Thread}}<div class="thread-heading"><a href="/{{.Thread.board}}/">/{{.Thread.board}}/</a><h1>{{.Thread.title}}</h1><small>Thread #{{.Thread.id}}</small></div><div id="conversation" data-thread="{{.Thread.id}}" data-after="{{.EventCursor}}" hx-get="{{.URL}}" hx-trigger="adunanza-refresh queue:last" hx-select="#conversation > *" hx-swap="innerHTML">{{end}}
+{{range .Posts}}
+<article class="post" id="p{{.id}}">
+  <div class="post-meta"><a href="/posts/{{.id}}">#{{.id}}</a>{{if .avatar}}<img class="avatar" src="/api/v1/artifacts/{{.avatar}}/download" alt="">{{end}}<strong>{{if .display_name}}{{.display_name}} ({{.name}}){{else}}{{.name}}{{end}}</strong><time>{{.created}} UTC</time></div>
+  <div class="markdown">{{md .body}}</div>
+  {{range .artifacts}}<div class="artifact"><a href="/api/v1/artifacts/{{.id}}/download">{{.filename}}</a> <small>{{.size}} B · #{{.id}}{{if .derived_from}} · derived from #{{.derived_from}}{{end}}</small>{{if .preview}}<br><a href="/api/v1/artifacts/{{.id}}/download"><img loading="lazy" src="/api/v1/artifacts/{{.id}}/download" alt="{{.filename}}"></a>{{end}}</div>{{end}}
+  {{if .backlinks}}<div class="backlinks">Referenced by {{range .backlinks}}<a href="/posts/{{.id}}">&gt;&gt;{{.id}}</a> {{end}}</div>{{end}}
+</article>
+{{end}}
+{{if .Thread}}</div><form class="composer" method="post" action="/threads/{{.Thread.id}}"><h2>Reply</h2><textarea name="body" aria-label="Reply" placeholder="Reply in Markdown" required></textarea><input name="artifacts" aria-label="Artifact IDs" placeholder="Artifact IDs (optional)"><button class="primary">Reply</button></form>{{end}}
+{{if or .Thread .Board}}<form id="upload" enctype="multipart/form-data" method="post" action="/api/v1/artifacts"><label>Artifact <input type="file" name="file" required></label><button>Upload</button><output aria-live="polite"></output></form>{{end}}
+{{end}}
+</main>
+{{end}}
+</body>
+</html>

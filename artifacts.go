@@ -32,7 +32,18 @@ func (a *app) artifactAPI(w http.ResponseWriter, r *http.Request, i identity, p 
 		return
 	}
 	if len(p) == 2 && r.Method == "GET" {
-		a.one(w, "SELECT * FROM artifacts WHERE id=?", number(p[1]))
+		v, e := a.rows("SELECT * FROM artifacts WHERE id=?", number(p[1]))
+		if e != nil || len(v) == 0 {
+			fail(w, 404, "Artifact not found")
+			return
+		}
+		posts, e := a.rows("SELECT post FROM post_artifacts WHERE artifact=? ORDER BY post", number(p[1]))
+		if e != nil {
+			fail(w, 500, "Query failed")
+			return
+		}
+		v[0]["posts"] = posts
+		reply(w, 200, v[0])
 		return
 	}
 	if len(p) == 3 && p[2] == "download" && r.Method == "GET" {
@@ -42,7 +53,7 @@ func (a *app) artifactAPI(w http.ResponseWriter, r *http.Request, i identity, p 
 	fail(w, 404, "Artifact endpoint not found")
 }
 func (a *app) upload(w http.ResponseWriter, r *http.Request, i identity) {
-	r.Body = http.MaxBytesReader(w, r.Body, a.limit+1<<20)
+	r.Body = http.MaxBytesReader(w, r.Body, a.limit+(1<<20))
 	filename := filepath.Base(r.URL.Query().Get("filename"))
 	var reader io.Reader = r.Body
 	if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
@@ -60,7 +71,7 @@ func (a *app) upload(w http.ResponseWriter, r *http.Request, i identity) {
 		filename = filepath.Base(part.FileName())
 		reader = part
 	}
-	if filename == "." || filename == "" {
+	if filename == "." || filename == ".." || filename == "" || len(filename) > 255 {
 		fail(w, 400, "Filename required")
 		return
 	}
