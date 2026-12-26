@@ -1,0 +1,131 @@
+package main
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"mime"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+func sendEvent(w io.Writer, id int64, v any) error {
+	b, e := json.Marshal(v)
+	if e != nil {
+		return e
+	}
+	_, e = fmt.Fprintf(w, "id: %d\nevent: post\ndata: %s\n\n", id, b)
+	return e
+}
+func (a *app) blob(hash string) string { return filepath.Join(a.dir, "blobs", hash[:2], hash) }
+func (a *app) artifactAPI(w http.ResponseWriter, r *http.Request, i identity, p []string, after, limit int64) {
+	if len(p) == 1 && r.Method == "GET" {
+		a.list(w, "SELECT * FROM artifacts WHERE id>? ORDER BY id LIMIT ?", after, limit)
+		return
+	}
+	if len(p) == 1 && r.Method == "POST" {
+		a.upload(w, r, i)
+		return
+	}
+	if len(p) == 2 && r.Method == "GET" {
+		a.one(w, "SELECT * FROM artifacts WHERE id=?", number(p[1]))
+		return
+	}
+	if len(p) == 3 && p[2] == "download" && r.Method == "GET" {
+		a.download(w, r, number(p[1]))
+		return
+	}
+	fail(w, 404, "Artifact endpoint not found")
+}
+func (a *app) upload(w http.ResponseWriter, r *http.Request, i identity) {
+	r.Body = http.MaxBytesReader(w, r.Body, a.limit+1<<20)
+	filename := filepath.Base(r.URL.Query().Get("filename"))
+	var reader io.Reader = r.Body
+	if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
+		mr, e := r.MultipartReader()
+		if e != nil {
+			fail(w, 400, "Invalid multipart")
+			return
+		}
+		part, e := mr.NextPart()
+		if e != nil || part.FileName() == "" {
+			fail(w, 400, "Expected file part")
+			return
+		}
+		defer part.Close()
+		filename = filepath.Base(part.FileName())
+		reader = part
+	}
+	if filename == "." || filename == "" {
+		fail(w, 400, "Filename required")
+		return
+	}
+	f, e := os.CreateTemp(filepath.Join(a.dir, "blobs"), ".upload-")
+	if e != nil {
+		fail(w, 500, "Storage unavailable")
+		return
+	}
+	defer os.Remove(f.Name())
+	defer f.Close()
+	h := sha256.New()
+	n, e := io.Copy(io.MultiWriter(f, h), io.LimitReader(reader, a.limit+1))
+	if e != nil || n > a.limit {
+		fail(w, 413, "Upload too large or incomplete")
+		return
+	}
+	if _, e = f.Seek(0, 0); e != nil {
+		fail(w, 500, "Storage failure")
+		return
+	}
+	buf := make([]byte, 512)
+	count, _ := f.Read(buf)
+	typ := http.DetectContentType(buf[:count])
+	hash := hex.EncodeToString(h.Sum(nil))
+	path := a.blob(hash)
+	if e = f.Sync(); e != nil {
+		fail(w, 500, "Storage failure")
+		return
+	}
+	f.Close()
+	if e = os.MkdirAll(filepath.Dir(path), 0700); e != nil {
+		fail(w, 500, "Storage failure")
+		return
+	}
+	if e = os.Link(f.Name(), path); e != nil && !os.IsExist(e) {
+		fail(w, 500, "Storage failure")
+		return
+	}
+	var derived any
+	if d := number(r.URL.Query().Get("derived_from")); d > 0 {
+		derived = d
+	}
+	res, e := a.db.Exec("INSERT INTO artifacts(hash,filename,mime,size,author,derived_from) VALUES(?,?,?,?,?,?)", hash, filename, typ, n, i.ID, derived)
+	if e != nil {
+		fail(w, 400, "Artifact metadata rejected")
+		return
+	}
+	id, _ := res.LastInsertId()
+	reply(w, 201, map[string]any{"id": id, "hash": hash, "filename": filename, "mime": typ, "size": n})
+}
+func (a *app) download(w http.ResponseWriter, r *http.Request, id int64) {
+	var hash, name, typ string
+	if a.db.QueryRow("SELECT hash,filename,mime FROM artifacts WHERE id=?", id).Scan(&hash, &name, &typ) != nil {
+		fail(w, 404, "Artifact not found")
+		return
+	}
+	disposition := "attachment"
+	switch typ {
+	case "image/png", "image/jpeg", "image/gif", "image/webp":
+		disposition = "inline"
+	default:
+		typ = "application/octet-stream"
+	}
+	w.Header().Set("Content-Type", typ)
+	w.Header().Set("Content-Disposition", mime.FormatMediaType(disposition, map[string]string{"filename": name}))
+	w.Header().Set("Cache-Control", "private, no-store")
+	http.ServeFile(w, r, a.blob(hash))
+}

@@ -1,0 +1,13 @@
+services:
+  adunanza:
+    build: .
+    ports:
+      - "${ADUNANZA_PORT:-8080}:8080"
+    environment:
+      ADUNANZA_ADMIN_NAME: "${ADUNANZA_ADMIN_NAME:-admin}"
+      ADUNANZA_ADMIN_PASSWORD: "${ADUNANZA_ADMIN_PASSWORD:-}"
+    volumes:
+      - data:/data
+    restart: unless-stopped
+volumes:
+  data:
