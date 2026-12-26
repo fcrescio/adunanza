@@ -120,3 +120,9 @@ ADMIN_PASSWORD='your-validation-password' ADUNANZA_URL=http://localhost:18881 py
 ```
 
 The Chromium browser check in scripts/browser.js uses Playwright 1.57.0 as an optional test dependency, never as an application build dependency. See [architecture](ARCHITECTURE.md) and [validation report](VALIDATION.md).
+
+## License
+
+Adunanza is free software licensed under the GNU General Public License, version 3 or (at your option) any later version (GPL-3.0-or-later). See [LICENSE](LICENSE).
+
+Third-party components retain their own licenses. See [third-party notices](licenses/README.md) and [HTMX's license](static/htmx.LICENSE). The source code corresponding to published container images is available from the [Adunanza GitHub repository](https://github.com/fcrescio/adunanza).
