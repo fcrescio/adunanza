@@ -126,3 +126,18 @@ The Chromium browser check in scripts/browser.js uses Playwright 1.57.0 as an op
 Adunanza is free software licensed under the GNU General Public License, version 3 or (at your option) any later version (GPL-3.0-or-later). See [LICENSE](LICENSE).
 
 Third-party components retain their own licenses. See [third-party notices](licenses/README.md) and [HTMX's license](static/htmx.LICENSE). The source code corresponding to published container images is available from the [Adunanza GitHub repository](https://github.com/fcrescio/adunanza).
+
+### Container architectures
+
+The published image supports Linux on AMD64 and ARM64. Docker automatically selects the appropriate architecture:
+
+```sh
+docker pull ghcr.io/fcrescio/adunanza:latest
+```
+
+To build and publish a multi-platform image from this repository:
+
+```sh
+docker buildx build --platform linux/amd64,linux/arm64 \
+  --tag ghcr.io/fcrescio/adunanza:latest --push .
+```

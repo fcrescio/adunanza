@@ -1,9 +1,11 @@
-FROM golang:1.26-alpine AS build
+FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS build
+ARG TARGETOS
+ARG TARGETARCH
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /adunanza .
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /adunanza .
 FROM alpine:latest
 LABEL org.opencontainers.image.source="https://github.com/fcrescio/adunanza" \
       org.opencontainers.image.licenses="GPL-3.0-or-later"
