@@ -1,0 +1,3 @@
+# Environment-specific dependency symlinks, resolved into the DSH install at runtime.
+# Recreate them when setting up a fresh checkout (see docs/DETAIL.md).
+node_modules/
