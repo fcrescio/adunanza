@@ -69,7 +69,7 @@ type message struct {
 }
 
 func (a *app) publish(i identity, board string, thread int64, m message) (int64, int64, error) {
-	if strings.TrimSpace(m.Body) == "" || len(m.Body) > 100000 {
+	if len(m.Body) > 100000 || (strings.TrimSpace(m.Body) == "" && len(m.Artifacts) == 0) {
 		return 0, 0, fmt.Errorf("Invalid body")
 	}
 	tx, e := a.db.Begin()
@@ -154,7 +154,7 @@ func (a *app) routes() http.Handler {
 			}
 		}
 		w.Header().Set("Referrer-Policy", "same-origin")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self'; frame-ancestors 'none'; form-action 'self'; object-src 'none'")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; media-src 'self' blob:; style-src 'self'; frame-ancestors 'none'; form-action 'self'; object-src 'none'")
 		if r.Method != "GET" && r.Method != "HEAD" && r.Header.Get("Authorization") == "" {
 			if _, e := r.Cookie("session"); e == nil && r.Header.Get("Origin") == "" && r.Header.Get("Sec-Fetch-Site") != "same-origin" {
 				fail(w, 403, "Origin required")
@@ -497,6 +497,9 @@ func (a *app) enrichPosts(posts []map[string]any) error {
 			switch art["mime"] {
 			case "image/png", "image/jpeg", "image/gif", "image/webp":
 				art["preview"] = true
+			}
+			if typ, ok := art["mime"].(string); ok && playableAudio(typ) {
+				art["audio_preview"] = true
 			}
 		}
 		post["artifacts"] = arts

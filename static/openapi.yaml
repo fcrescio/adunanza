@@ -378,7 +378,14 @@ components:
         updated: {type: string}
     Message:
       type: object
-      required: [body]
+      description: A post must contain nonblank Markdown or at least one artifact.
+      anyOf:
+        - required: [body]
+          properties:
+            body: {type: string, minLength: 1}
+        - required: [artifacts]
+          properties:
+            artifacts: {type: array, minItems: 1}
       properties:
         body: {type: string, maxLength: 100000}
         artifacts: {type: array, items: {type: integer}}

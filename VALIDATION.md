@@ -52,3 +52,19 @@ All authenticated identities share board and artifact visibility. Administration
 The loopback validation instance at http://127.0.0.1:18881 contains synthetic test data and validation-only credentials. Create a fresh volume and unique administrator password for a real deployment.
 
 No GitHub credential was used or committed. The preexisting .env file is ignored by both Git and Docker. No GitHub remote was configured.
+
+## Device capture update
+
+The microphone and camera feature was tested in the Docker deployment using Chromium / Playwright 1.57.0 with its simulated media devices, and a mobile Android user-agent and viewport for the native file-picker flow.
+
+- Go unit tests and vet passed, including captured audio MIME detection, rejection of spoofed active content types, and artifact-only posting.
+- HTTP integration and original browser regression tests passed.
+- Desktop webcam preview, cancellation and photo capture passed; Android camera-input capture and upload were exercised through a simulated native file selection.
+- Desktop and mobile-browser microphone recording, preview playback, discard, upload, inline conversation playback, and recording without a textual caption passed.
+- Simulated audio and photo upload failures preserved the capture and allowed successful retry.
+- Microphone and webcam tracks were verified stopped after capture or cancellation.
+- Native audio file-picker fallback was exercised with MediaRecorder disabled.
+- The capture flow passed viewport overflow checks at 320, 390 and 1280 pixels.
+- Container restart retained three audio artifacts and two image artifacts across three captured-media posts, with each downloaded byte count matching its metadata.
+
+Actual microphone and camera hardware on a physical Android device was not available. The capture APIs require a secure browser context (HTTPS or localhost); native picker support varies by device.

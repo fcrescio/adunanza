@@ -16,14 +16,3 @@ if (target) {
   const events = new EventSource('/api/v1/events?' + filter + '&after=' + target.dataset.after);
   events.addEventListener('post', () => htmx.trigger(target, 'adunanza-refresh'));
 }
-const upload = document.querySelector('#upload');
-if (upload) upload.addEventListener('submit', async event => {
-  event.preventDefault();
-  const response = await fetch(upload.action, {method:'POST', body:new FormData(upload)});
-  const result = await response.json();
-  upload.querySelector('output').textContent = response.ok ? 'Artifact #' + result.id : result.error;
-  if (response.ok) {
-    const field = document.querySelector('input[name=artifacts]');
-    if (field) field.value = [field.value, result.id].filter(Boolean).join(',');
-  }
-});

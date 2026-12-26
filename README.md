@@ -141,3 +141,13 @@ To build and publish a multi-platform image from this repository:
 docker buildx build --platform linux/amd64,linux/arm64 \
   --tag ghcr.io/fcrescio/adunanza:latest --push .
 ```
+
+### Record audio and take photos
+
+The new-thread and reply composers offer **Record audio** and **Take photo** alongside ordinary file uploads.
+
+- Record from the microphone, stop, listen to the preview and select **Attach recording** to upload it. You can discard a take or retry a failed upload.
+- On Android and other mobile browsers, **Take photo** opens the device's camera picker. On desktop, it opens a live webcam preview when available. Capturing a photo uploads it and adds its artifact ID to the composer.
+- Publish with an optional caption. A post may contain only an artifact, and attached audio can be played directly in the conversation.
+
+Browser microphone and live webcam access require HTTPS or localhost and user permission. When recording is unavailable, the audio file picker is offered. Mobile camera capture uses the operating system picker and depends on device/browser support. Recordings and photos use the same authenticated artifact upload endpoint and configured upload-size limit as existing files.

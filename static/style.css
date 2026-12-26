@@ -30,3 +30,14 @@ pre{overflow:auto;background:var(--code);padding:10px;border-radius:3px}code{fon
 .avatar{height:24px;width:24px;border-radius:3px;object-fit:cover}
 
 .pagination{grid-column:1/-1;display:flex;gap:14px;padding:8px 0}
+
+.artifact-tools{border-top:1px solid var(--line);margin-top:9px;padding-top:5px}
+.artifact-tools form{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.artifact-tools output{display:block;color:var(--muted);overflow-wrap:anywhere}
+.capture-actions,.capture-preview{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:5px 0}
+.capture-actions button,.capture-preview button{min-height:40px}
+.capture-preview[hidden],[hidden]{display:none}
+.capture-preview video{display:block;width:min(100%,480px);max-height:300px;background:#111;object-fit:contain;flex-basis:100%}
+.capture-preview audio,.artifact-audio{display:block;width:min(100%,360px);max-width:100%;margin:5px 0}
+#record-audio[data-recording=true]{border-color:#b44;color:#b44;font-weight:600}
+button:disabled{opacity:.6;cursor:not-allowed}

@@ -11,6 +11,7 @@ import (
 var page = template.Must(template.New("page").Funcs(template.FuncMap{"md": render}).ParseFS(assets, "static/page.html"))
 
 type webData struct {
+	UploadLimit              int64
 	EventCursor              int64
 	CatalogPrev, CatalogNext string
 	Search                   bool
@@ -37,7 +38,7 @@ func (a *app) web(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	i := a.who(r)
-	d := webData{User: i, URL: r.URL.RequestURI()}
+	d := webData{User: i, URL: r.URL.RequestURI(), UploadLimit: a.limit}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if i.ID == 0 {

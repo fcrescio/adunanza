@@ -56,6 +56,7 @@ func (a *app) upload(w http.ResponseWriter, r *http.Request, i identity) {
 	r.Body = http.MaxBytesReader(w, r.Body, a.limit+(1<<20))
 	filename := filepath.Base(r.URL.Query().Get("filename"))
 	var reader io.Reader = r.Body
+	declaredType := r.Header.Get("Content-Type")
 	if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
 		mr, e := r.MultipartReader()
 		if e != nil {
@@ -70,6 +71,7 @@ func (a *app) upload(w http.ResponseWriter, r *http.Request, i identity) {
 		defer part.Close()
 		filename = filepath.Base(part.FileName())
 		reader = part
+		declaredType = part.Header.Get("Content-Type")
 	}
 	if filename == "." || filename == ".." || filename == "" || len(filename) > 255 {
 		fail(w, 400, "Filename required")
@@ -94,7 +96,7 @@ func (a *app) upload(w http.ResponseWriter, r *http.Request, i identity) {
 	}
 	buf := make([]byte, 512)
 	count, _ := f.Read(buf)
-	typ := http.DetectContentType(buf[:count])
+	typ := artifactMIME(buf[:count], declaredType)
 	hash := hex.EncodeToString(h.Sum(nil))
 	path := a.blob(hash)
 	if e = f.Sync(); e != nil {
@@ -129,8 +131,8 @@ func (a *app) download(w http.ResponseWriter, r *http.Request, id int64) {
 		return
 	}
 	disposition := "attachment"
-	switch typ {
-	case "image/png", "image/jpeg", "image/gif", "image/webp":
+	switch {
+	case typ == "image/png" || typ == "image/jpeg" || typ == "image/gif" || typ == "image/webp" || playableAudio(typ):
 		disposition = "inline"
 	default:
 		typ = "application/octet-stream"
@@ -139,4 +141,35 @@ func (a *app) download(w http.ResponseWriter, r *http.Request, id int64) {
 	w.Header().Set("Content-Disposition", mime.FormatMediaType(disposition, map[string]string{"filename": name}))
 	w.Header().Set("Cache-Control", "private, no-store")
 	http.ServeFile(w, r, a.blob(hash))
+}
+
+// A browser records audio in a shared audio/video container. Only accept an
+// audio declaration when the file signature agrees with that container.
+func artifactMIME(header []byte, declared string) string {
+	detected := http.DetectContentType(header)
+	mediaType, _, _ := mime.ParseMediaType(declared)
+	switch detected {
+	case "video/webm":
+		if mediaType == "audio/webm" {
+			return mediaType
+		}
+	case "video/mp4":
+		if mediaType == "audio/mp4" || mediaType == "audio/x-m4a" {
+			return "audio/mp4"
+		}
+	case "application/ogg":
+		if mediaType == "audio/ogg" {
+			return mediaType
+		}
+	}
+	return detected
+}
+
+func playableAudio(typ string) bool {
+	switch typ {
+	case "audio/webm", "audio/mp4", "audio/ogg", "audio/mpeg", "audio/wave", "audio/wav", "audio/aiff":
+		return true
+	default:
+		return false
+	}
 }

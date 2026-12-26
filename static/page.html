@@ -11,6 +11,7 @@
 <meta name="htmx-config" content='{ "allowEval": false, "includeIndicatorStyles": false }'>
 <script defer src="/static/htmx.min.js"></script>
 <script defer src="/static/live.js"></script>
+<script defer src="/static/capture.js"></script>
 </head>
 <body>
 <header>
@@ -35,7 +36,7 @@
 {{else}}
 {{if .Board}}
 <h1>/{{.Board}}/</h1>
-<details class="composer"><summary>New thread</summary><form method="post" action="/{{.Board}}/"><input name="title" aria-label="Thread title" placeholder="Thread title" required><textarea name="body" aria-label="Initial post" placeholder="Markdown" required></textarea><input name="artifacts" aria-label="Artifact IDs" placeholder="Artifact IDs (optional)"><button class="primary">Create thread</button></form></details>
+<details class="composer"><summary>New thread</summary><form id="post-composer" method="post" action="/{{.Board}}/"><input name="title" aria-label="Thread title" placeholder="Thread title" required><textarea name="body" aria-label="Initial post" placeholder="Markdown (optional with artifacts)"></textarea><input name="artifacts" aria-label="Artifact IDs" placeholder="Artifact IDs (optional)"><button class="primary">Create thread</button></form>{{template "artifact-capture" .}}</details>
 {{else if not .Thread}}<h1>{{if .Search}}Search results{{else}}Active threads{{end}}</h1>{{end}}
 <div class="catalog" id="catalog" data-board="{{.Board}}" data-after="{{.EventCursor}}" hx-get="{{.URL}}" hx-trigger="adunanza-refresh queue:last" hx-select="#catalog > *" hx-swap="innerHTML">
 {{range .Threads}}
@@ -50,14 +51,48 @@
 <article class="post" id="p{{.id}}">
   <div class="post-meta"><a href="/posts/{{.id}}">#{{.id}}</a>{{if .avatar}}<img class="avatar" src="/api/v1/artifacts/{{.avatar}}/download" alt="">{{end}}<strong>{{if .display_name}}{{.display_name}} ({{.name}}){{else}}{{.name}}{{end}}</strong><time>{{.created}} UTC</time></div>
   <div class="markdown">{{md .body}}</div>
-  {{range .artifacts}}<div class="artifact"><a href="/api/v1/artifacts/{{.id}}/download">{{.filename}}</a> <small>{{.size}} B · #{{.id}}{{if .derived_from}} · derived from #{{.derived_from}}{{end}}</small>{{if .preview}}<br><a href="/api/v1/artifacts/{{.id}}/download"><img loading="lazy" src="/api/v1/artifacts/{{.id}}/download" alt="{{.filename}}"></a>{{end}}</div>{{end}}
+  {{range .artifacts}}<div class="artifact"><a href="/api/v1/artifacts/{{.id}}/download">{{.filename}}</a> <small>{{.size}} B · #{{.id}}{{if .derived_from}} · derived from #{{.derived_from}}{{end}}</small>{{if .preview}}<br><a href="/api/v1/artifacts/{{.id}}/download"><img loading="lazy" src="/api/v1/artifacts/{{.id}}/download" alt="{{.filename}}"></a>{{end}}{{if .audio_preview}}<audio class="artifact-audio" controls preload="none" src="/api/v1/artifacts/{{.id}}/download"></audio>{{end}}</div>{{end}}
   {{if .backlinks}}<div class="backlinks">Referenced by {{range .backlinks}}<a href="/posts/{{.id}}">&gt;&gt;{{.id}}</a> {{end}}</div>{{end}}
 </article>
 {{end}}
-{{if .Thread}}</div><form class="composer" method="post" action="/threads/{{.Thread.id}}"><h2>Reply</h2><textarea name="body" aria-label="Reply" placeholder="Reply in Markdown" required></textarea><input name="artifacts" aria-label="Artifact IDs" placeholder="Artifact IDs (optional)"><button class="primary">Reply</button></form>{{end}}
-{{if or .Thread .Board}}<form id="upload" enctype="multipart/form-data" method="post" action="/api/v1/artifacts"><label>Artifact <input type="file" name="file" required></label><button>Upload</button><output aria-live="polite"></output></form>{{end}}
+{{if .Thread}}</div><div class="composer"><form id="post-composer" method="post" action="/threads/{{.Thread.id}}"><h2>Reply</h2><textarea name="body" aria-label="Reply" placeholder="Reply in Markdown (optional with artifacts)"></textarea><input name="artifacts" aria-label="Artifact IDs" placeholder="Artifact IDs (optional)"><button class="primary">Reply</button></form>{{template "artifact-capture" .}}</div>{{end}}
 {{end}}
 </main>
 {{end}}
 </body>
 </html>
+
+
+{{define "artifact-capture"}}
+<div class="artifact-tools" data-upload-limit="{{.UploadLimit}}">
+  <form id="upload" enctype="multipart/form-data" method="post" action="/api/v1/artifacts">
+    <label>Artifact <input type="file" name="file" required></label>
+    <button>Upload</button>
+    <output aria-live="polite"></output>
+  </form>
+  <div id="device-capture" hidden>
+    <div class="capture-actions">
+      <button id="record-audio" type="button">Record audio</button>
+      <button id="take-photo" type="button">Take photo</button>
+      <input id="native-photo" type="file" accept="image/*" capture="environment" hidden>
+      <input id="native-audio" type="file" accept="audio/*" capture hidden>
+    </div>
+    <div id="audio-preview" class="capture-preview" hidden>
+      <audio id="recorded-audio" controls preload="metadata"></audio>
+      <button id="attach-audio" type="button" class="primary">Attach recording</button>
+      <button id="discard-audio" type="button">Discard</button>
+    </div>
+    <div id="camera-preview" class="capture-preview" hidden>
+      <video id="camera-video" autoplay muted playsinline></video>
+      <button id="capture-photo" type="button" class="primary">Capture photo</button>
+      <button id="cancel-camera" type="button">Cancel</button>
+    </div>
+    <div id="photo-retry" class="capture-preview" hidden>
+      <button id="retry-photo" type="button" class="primary">Retry photo upload</button>
+      <button id="discard-photo" type="button">Discard photo</button>
+    </div>
+    <button id="native-camera-fallback" type="button" hidden>Open device camera</button>
+    <output id="capture-status" role="status" aria-live="polite"></output>
+  </div>
+</div>
+{{end}}

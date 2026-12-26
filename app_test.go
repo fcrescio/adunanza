@@ -85,6 +85,12 @@ func TestPersistenceAndAtomicPublish(t *testing.T) {
 	if e != nil || len(files) != 1 {
 		t.Fatalf("files %v %v", files, e)
 	}
+	if _, _, e := a.publish(i, "", thread, message{}); e == nil {
+		t.Fatal("empty post without artifacts accepted")
+	}
+	if _, _, e := a.publish(i, "", thread, message{Artifacts: []int64{1}}); e != nil {
+		t.Fatal("artifact-only post rejected", e)
+	}
 	if data, e := os.ReadFile(files[0]); e != nil || string(data) != "hello" {
 		t.Fatal(e)
 	}
@@ -111,5 +117,25 @@ func TestReferenceIndexAndRateLimit(t *testing.T) {
 	limiter := newRateLimiter()
 	if !limiter.allow("client", 2) || !limiter.allow("client", 2) || limiter.allow("client", 2) || !limiter.allow("another", 2) {
 		t.Fatal("rate limiting failed")
+	}
+}
+
+func TestCapturedAudioContentType(t *testing.T) {
+	tests := []struct {
+		name, header, declared, want string
+	}{
+		{"WebM audio", "\x1a\x45\xdf\xa3", "audio/webm;codecs=opus", "audio/webm"},
+		{"WebM video", "\x1a\x45\xdf\xa3", "video/webm", "video/webm"},
+		{"Ogg audio", "OggS\x00", "audio/ogg;codecs=opus", "audio/ogg"},
+		{"MP4 audio", "\x00\x00\x00\x14ftypmp42\x00\x00\x00\x00mp42", "audio/mp4", "audio/mp4"},
+		{"WAV", "RIFF\x00\x00\x00\x00WAVE", "audio/wav", "audio/wave"},
+		{"Spoofed HTML", "<html><script>alert(1)</script>", "audio/webm", "text/html; charset=utf-8"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := artifactMIME([]byte(test.header), test.declared); got != test.want {
+				t.Errorf("MIME = %q, want %q", got, test.want)
+			}
+		})
 	}
 }
