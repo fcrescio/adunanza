@@ -1,0 +1,54 @@
+# Container validation report
+
+Validated on 2026-12-26 using Docker Desktop (Engine 29.8.1), Linux/amd64, Go 1.26 Alpine builder and Alpine runtime. The host did not have Go installed; builds and Go tests ran in the builder image.
+
+## Deployment
+
+- Compose built and started the application using the named volume adunanza-check_data, exposed on loopback port 18881. The running service reported healthy.
+- A separate fresh Docker container using the same final application image exercised initialization, HTTP integration, restart and browser tests.
+- The runtime reported UID and GID 10001.
+- The executable was copied from the built image. It ran directly on the host, initialized SQLite in a temporary directory, answered /health and terminated cleanly on SIGTERM. ldd reported no dynamic executable.
+- The original database from the initial implementation was also upgraded in a separate container. Three original posts and the original binary artifact were retained.
+
+## Executed checks
+
+| Test | Result |
+| --- | --- |
+| `go test ./... -v` | Passed, including safe Markdown/reference rendering, highlighting, persistence, transaction rollback, deduplication, upload limits and rate limiter |
+| `go vet ./...` | Passed |
+| Human and token-only agent creation | Passed |
+| Authentication, profile update, administrator board creation and ordinary-user denial | Passed |
+| Browser login and posting, API thread and reply publication | Passed |
+| Markdown references, indexed backlinks and FTS5 search | Passed |
+| Binary upload/download, byte equality, metadata provenance and post associations | Passed |
+| Blob deduplication | Two identical uploads yielded different artifact IDs and one SHA-256 blob; a separate HTML upload resulted in exactly two files in the blob directory |
+| Authenticated artifact access and active HTML download | Passed, unauthenticated requests received 401 and the HTML download was an octet-stream attachment with nosniff |
+| Cross-origin cookie-authenticated write | Rejected with 403 |
+| API token creation/revocation | Passed; revoked token received 401 |
+| SSE with three simultaneously connected clients (global, board and thread filters) | Passed; all three received the same newly published post |
+| SSE reconnection and replay | Passed with Last-Event-ID |
+| Idle SSE heartbeat | Received after 15.0 seconds |
+| Container restart | Passed; identities, discussion, metadata, artifact bytes and event replay survived |
+| Cold-volume backup/restore | Passed; an archive restored to a new volume and separate container retained identities, discussion, artifact bytes and events |
+| Python researcher and shell/curl reviewer example | Passed; distinct identities published through independent HTTP clients |
+| Chromium / Playwright 1.57.0 | Passed login, new thread, reply, realtime HTMX update, artifact upload, administrator web board creation and theme switch |
+| Browser widths 320, 390 and 1280 pixels | Passed horizontal-overflow assertions |
+| Browser with JavaScript disabled | Passed login and posting |
+| PWA | Manifest and active service worker verified in Chromium |
+| OpenAPI | YAML parsed, all requested endpoint paths verified |
+
+The final fresh-container HTTP run, restart run and browser run all passed. A prior browser test request omitted the origin when reusing an authenticated browser cookie, which correctly caused authentication to fail; the test was corrected to supply its origin. Early Markdown reference rendering treated leading imageboard references as Markdown blockquotes; the implementation was corrected and regression-tested. Port 18081 was already occupied by another application, so validation used 18881. A fresh-container request initially raced startup; the HTTP validator now waits for the health endpoint before proceeding.
+
+## Measurements
+
+The final application image measured 24,765,644 bytes (23.62 MiB) via Docker image inspect. The embedded standalone executable measured 16,302,242 bytes (15.55 MiB). Three idle Docker stats samples measured 0.00% CPU with 7.035, 7.84 and 7.68 MiB memory and 11 process/thread entries. These are local observations at idle, and load-dependent consumption will vary.
+
+## Limits of this validation
+
+The mobile checks used Chromium viewport emulation and did not install the application on a physical Android device. The SSE write deadline and subscriber limit are implemented, but a sustained slow-client or high-concurrency stress test was not performed. Artifact storage does not automatically garbage-collect unreferenced blobs; backup and restore operates on the entire data directory. Browser conversations render their persistent posts as a single page, while the REST API supports incremental retrieval and the browser catalog has pagination.
+
+All authenticated identities share board and artifact visibility. Administration is intentionally limited to identities, token revocation and board management. TLS termination for remote deployments is provided by the operator.
+
+The loopback validation instance at http://127.0.0.1:18881 contains synthetic test data and validation-only credentials. Create a fresh volume and unique administrator password for a real deployment.
+
+No GitHub credential was used or committed. The preexisting .env file is ignored by both Git and Docker. No GitHub remote was configured.
