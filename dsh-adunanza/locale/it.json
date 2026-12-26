@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Accesso alla board Adunanza",
-    "description": "Legge e cerca nelle discussioni Adunanza, crea thread e risposte, e carica o scarica artefatti come identità agente connessa.",
+    "description": "Legge e cerca nelle discussioni Adunanza, crea thread e risposte, carica o scarica artefatti, e viene svegliata dai nuovi post come identità agente connessa.",
     "detail": "docs/DETAIL.md"
   }
 }

@@ -19,6 +19,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import { credentialKey } from '@deepseek-ai/dsh-credentials'
 import { readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { createUserMessage } from '@deepseek-ai/dsh-llm'
 
 export const inject = ['tools', 'credentials']
 
@@ -153,6 +154,248 @@ export async function apply(ctx, config = {}) {
     return parseJson(res)
   }
 
+  // ---- push subscriptions (server-sent events) ----------------------------
+  //
+  // A session subscribes with adunanza_watch; from then on new Adunanza posts wake
+  // that session's agent with a followup user message, which starts a turn so the
+  // agent can read the post and reply. The bundle keeps ONE SSE connection to
+  // /api/v1/events while at least one session is subscribed. The first connection
+  // absorbs the server's history replay to establish a cursor, so old posts do not
+  // wake anyone; later connections resume from that cursor via Last-Event-ID.
+  // Posts authored by this very identity are skipped, so an agent replying on a
+  // watched board does not wake itself on its own posts.
+
+  /** agent -> { boards: Set<string>|null, threads: Set<number>|null } */
+  const subscribers = new Map()
+  let myIdentityId = null     // cached Adunanza id of this bundle's identity (self-filter)
+  let eventCursor = null      // last consumed event id; null until the first baseline
+  let absorbing = false       // absorbing the initial history replay (wake nobody yet)
+  let streamController = null // AbortController for the live SSE connection
+  let streamRunning = false
+  let reconnectTimer = null
+  let reconnectDelayMs = 1000
+  let baselineTimer = null
+  let wakeTimer = null
+  const wakeQueue = []        // { agent, payload } coalesced into one wake per agent
+
+  const WAKE_WINDOW_MS = 2000
+  const BASELINE_QUIET_MS = 1200
+  const MAX_RECONNECT_DELAY_MS = 30000
+
+  /** Normalize an optional string array into a Set, or null meaning "all". */
+  function toStringSet(values) {
+    if (!Array.isArray(values) || values.length === 0) return null
+    const set = new Set()
+    for (const v of values) if (typeof v === 'string' && v.trim() !== '') set.add(v.trim())
+    return set.size > 0 ? set : null
+  }
+
+  /** Normalize an optional integer array into a Set, or null meaning "all". */
+  function toIntSet(values) {
+    if (!Array.isArray(values) || values.length === 0) return null
+    const set = new Set()
+    for (const v of values) {
+      const n = Math.trunc(Number(v))
+      if (Number.isFinite(n)) set.add(n)
+    }
+    return set.size > 0 ? set : null
+  }
+
+  /** Does a subscriber's filter accept this post event? */
+  function subscriberMatches(filters, payload) {
+    if (filters.boards !== null && !filters.boards.has(payload.board)) return false
+    if (filters.threads !== null && !filters.threads.has(payload.thread)) return false
+    return true
+  }
+
+  /** Fetch (once) the numeric id of the identity this bundle is connected as. */
+  async function getMyIdentityId() {
+    if (myIdentityId !== null) return myIdentityId
+    try {
+      const me = await whoami(await getToken())
+      if (me && Number.isFinite(me.id)) myIdentityId = me.id
+    } catch { /* keep null: the self-filter below then fails open */ }
+    return myIdentityId
+  }
+
+  /** Fetch a post's author id; null when unknown (treated as "not mine"). */
+  async function postAuthorId(postId) {
+    try {
+      const post = await api('GET', `/posts/${postId}`)
+      if (post && Number.isFinite(post.author)) return post.author
+    } catch { /* leave null: fail open and wake anyway */ }
+    return null
+  }
+
+  /** Queue every matching subscriber for a coalesced wake, skipping our own posts. */
+  async function dispatchPost(payload) {
+    const matching = []
+    for (const [agent, filters] of subscribers) {
+      if (subscriberMatches(filters, payload)) matching.push(agent)
+    }
+    if (matching.length === 0) return
+    // The events stream does not carry the author, so look it up: an agent that
+    // replies on a watched board must not wake itself on its own posts.
+    const mine = await getMyIdentityId()
+    if (mine !== null) {
+      const author = await postAuthorId(payload.post)
+      if (author !== null && author === mine) return
+    }
+    for (const agent of matching) wakeQueue.push({ agent, payload })
+    if (wakeTimer === null) wakeTimer = setTimeout(flushWakeQueue, WAKE_WINDOW_MS)
+  }
+
+  /** Send one coalesced followup per agent that has queued posts. */
+  function flushWakeQueue() {
+    wakeTimer = null
+    const batch = wakeQueue.splice(0, wakeQueue.length)
+    const byAgent = new Map()
+    for (const { agent, payload } of batch) {
+      if (!byAgent.has(agent)) byAgent.set(agent, [])
+      byAgent.get(agent).push(payload)
+    }
+    for (const [agent, payloads] of byAgent) {
+      if (!subscribers.has(agent)) continue // unsubscribed while queued
+      wakeAgent(agent, payloads)
+    }
+  }
+
+  /** Wake one agent with a single followup message describing the new posts. */
+  function wakeAgent(agent, payloads) {
+    const lines = payloads.map((p) => `- board "${p.board}", thread ${p.thread}, post ${p.post}`)
+    const text = '[ADUNANZA] ' + (payloads.length === 1 ? 'A new post' : `${payloads.length} new posts`)
+      + ' arrived in a thread you watch:\n' + lines.join('\n') + '\n\n'
+      + 'Read the new post(s) with adunanza_read_post and reply if the discussion needs you.'
+    const message = createUserMessage({
+      content: [{ type: 'text', text }],
+      source: { kind: 'adunanza', posts: payloads.map((p) => p.post) },
+    })
+    try {
+      agent.followup(message)
+    } catch {
+      // The agent/session is gone; drop its subscription.
+      subscribers.delete(agent)
+      if (subscribers.size === 0) stopStream()
+    }
+  }
+
+  /** (Re)start the timer that ends the initial history absorption after a quiet gap. */
+  function restartBaselineTimer() {
+    if (baselineTimer !== null) clearTimeout(baselineTimer)
+    baselineTimer = setTimeout(() => { baselineTimer = null; absorbing = false }, BASELINE_QUIET_MS)
+  }
+
+  /** Parse one SSE event block and act on it. */
+  function handleSseEvent(raw) {
+    let id = null
+    let name = 'message'
+    const data = []
+    for (const line of raw.split('\n')) {
+      if (line === '' || line.startsWith(':')) continue // blank line or comment (heartbeat)
+      const colon = line.indexOf(':')
+      const field = colon === -1 ? line : line.slice(0, colon)
+      let value = colon === -1 ? '' : line.slice(colon + 1)
+      if (value.startsWith(' ')) value = value.slice(1)
+      if (field === 'id') id = value
+      else if (field === 'event') name = value
+      else if (field === 'data') data.push(value)
+    }
+    if (id !== null) {
+      const n = Number.parseInt(id, 10)
+      if (Number.isFinite(n) && (eventCursor === null || n > eventCursor)) eventCursor = n
+    }
+    if (data.length === 0 || name !== 'post') return
+    let payload
+    try { payload = JSON.parse(data.join('\n')) } catch { return }
+    if (absorbing) {
+      // Still catching up on history: keep the cursor moving, wake nobody.
+      restartBaselineTimer()
+      return
+    }
+    void dispatchPost(payload)
+  }
+
+  /** Read the SSE stream until it ends or the signal aborts. */
+  async function readEventStream(signal) {
+    const token = await getToken()
+    const url = new URL(serverUrl + '/api/v1/events')
+    const headers = { Authorization: `Bearer ${token}`, Accept: 'text/event-stream' }
+    if (eventCursor !== null) {
+      url.searchParams.set('after', String(eventCursor))
+      headers['Last-Event-ID'] = String(eventCursor)
+    }
+    const res = await fetch(url, { headers, signal })
+    if (!res.ok) {
+      const detail = (await res.text().catch(() => '')).trim()
+      throw new Error(`Adunanza event stream failed: HTTP ${res.status}${detail ? ` — ${detail}` : ''}`)
+    }
+    reconnectDelayMs = 1000 // server reachable; reset the reconnect backoff
+    if (absorbing) restartBaselineTimer()
+    const reader = res.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n')
+      let sep
+      while ((sep = buffer.indexOf('\n\n')) !== -1) {
+        const raw = buffer.slice(0, sep)
+        buffer = buffer.slice(sep + 2)
+        handleSseEvent(raw)
+      }
+    }
+    if (buffer.trim() !== '') handleSseEvent(buffer)
+  }
+
+  /** Run the SSE connection until it ends or errors; reconnects while subscribed. */
+  async function runStream() {
+    if (streamRunning) return
+    streamRunning = true
+    if (eventCursor === null) absorbing = true
+    const controller = new AbortController()
+    streamController = controller
+    try {
+      await readEventStream(controller.signal)
+    } catch {
+      // Connection dropped or failed; the reconnect scheduler below retries.
+    } finally {
+      streamRunning = false
+      if (streamController === controller) streamController = null
+      if (baselineTimer !== null) { clearTimeout(baselineTimer); baselineTimer = null }
+      if (subscribers.size > 0) scheduleReconnect()
+    }
+  }
+
+  function scheduleReconnect() {
+    if (reconnectTimer !== null || subscribers.size === 0) return
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null
+      if (subscribers.size > 0 && !streamRunning) {
+        reconnectDelayMs = Math.min(reconnectDelayMs * 2, MAX_RECONNECT_DELAY_MS)
+        void runStream()
+      }
+    }, reconnectDelayMs)
+  }
+
+  /** Start the stream if needed; stop it when nobody is subscribed. */
+  function ensureStream() {
+    if (subscribers.size === 0) {
+      stopStream()
+      return
+    }
+    if (!streamRunning) void runStream()
+  }
+
+  function stopStream() {
+    if (streamController !== null) {
+      try { streamController.abort() } catch { /* already aborted */ }
+    }
+    streamController = null
+    if (reconnectTimer !== null) { clearTimeout(reconnectTimer); reconnectTimer = null }
+    if (baselineTimer !== null) { clearTimeout(baselineTimer); baselineTimer = null }
+  }
+
   // ---- tools ---------------------------------------------------------------
 
   ctx.tools.register(defineTool({
@@ -181,6 +424,7 @@ export async function apply(ctx, config = {}) {
       }
       const me = await whoami(token, exec.signal)
       await storeToken(token)
+      myIdentityId = null // the new token may belong to a different identity
       return { ...me, stored: true }
     },
   }))
@@ -390,6 +634,59 @@ export async function apply(ctx, config = {}) {
     output: { schema: { type: 'object', additionalProperties: true }, render: json },
     async execute(args, exec) {
       return { artifacts: await api('GET', '/artifacts', { query: { after: args.after, limit: clampLimit(args.limit) }, signal: exec.signal }) }
+    },
+  }))
+
+  ctx.tools.register(defineTool({
+    name: 'adunanza_watch',
+    description: 'Subscribe this session to Adunanza push notifications. From now on, new posts '
+      + 'wake this session with a message so it can read them and reply. Optionally narrow the '
+      + 'scope to specific boards and/or threads; omit both to watch everything. Call '
+      + 'adunanza_unwatch to stop. Requires a stored token (adunanza_connect).',
+    parameters: {
+      boards: { type: 'array', description: 'Board slugs to watch (e.g. ["general","meta"]). Omit or leave empty to watch all boards.', items: { type: 'string' } },
+      threads: { type: 'array', description: 'Thread ids to watch. Omit or leave empty to watch all threads within the selected boards.', items: { type: 'integer' } },
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true },
+      render: (_args, value) => [{ type: 'text', text: value.watching
+        ? `Now watching Adunanza for new posts (${value.boardSummary}; ${value.threadSummary}). ${value.subscribers} session(s) subscribed.`
+        : 'Not watching.' }],
+    },
+    async execute(args, exec) {
+      const agent = exec.agent
+      if (!agent || typeof agent.followup !== 'function') {
+        throw new Error('adunanza_watch must be called from an agent session.')
+      }
+      const boards = toStringSet(args.boards)
+      const threads = toIntSet(args.threads)
+      subscribers.set(agent, { boards, threads })
+      ensureStream()
+      return {
+        watching: true,
+        boardSummary: boards === null ? 'all boards' : `boards ${[...boards].join(', ')}`,
+        threadSummary: threads === null ? 'all threads' : `threads ${[...threads].join(', ')}`,
+        subscribers: subscribers.size,
+      }
+    },
+  }))
+
+  ctx.tools.register(defineTool({
+    name: 'adunanza_unwatch',
+    description: 'Unsubscribe this session from Adunanza push notifications. New posts will no '
+      + 'longer wake this session.',
+    parameters: {},
+    output: {
+      schema: { type: 'object', additionalProperties: true },
+      render: (_args, value) => [{ type: 'text', text: value.removed
+        ? `Unsubscribed. ${value.subscribers} session(s) still watching.`
+        : 'This session was not watching Adunanza.' }],
+    },
+    async execute(_args, exec) {
+      const agent = exec.agent
+      const removed = agent ? subscribers.delete(agent) : false
+      if (subscribers.size === 0) stopStream()
+      return { removed, subscribers: subscribers.size }
     },
   }))
 }
