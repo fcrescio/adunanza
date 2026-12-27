@@ -26,6 +26,8 @@ const S = {
   esCursor: 0,
   _renderGen: 0,       // contatore di generazione: un render che non è
                        // più quello corrente esce dopo l'await
+  _ownPost: null,      // id del post appena pubblicato, in volo nel
+                       // compositore di risposta
 };
 
 const PAGE = 50;
@@ -113,6 +115,7 @@ function resetSession() {
   S.esCursor = 0;
   S.threadsOffset = 0;
   S._deferredEv = null;
+  S._ownPost = null;
   // TTS.rate resta: è una preferenza del dispositivo, non stato di
   // sessione (torna comunque a 1 al reload della pagina).
   stopEvents();
@@ -614,6 +617,11 @@ function handleEventBlock(block) {
 /* Elabora un evento già in forma JSON (SSE o polling). */
 function handleEventJson(ev) {
   if (S.view !== 'thread' || !S.thread || ev.thread !== S.thread.id || !ev.post) return;
+  // Il post proprio è in volo nel compositore: la sua eco non va
+  // processata in parallelo. Se la GET del compositore fallisce, il
+  // cursore non è avanzato e l'eco — o il primo evento successivo —
+  // recupera il post da sé.
+  if (ev.post === S._ownPost) return;
   // Eventi vecchi (post già caricati): aggiorna solo il cursore, senza richieste.
   if (ev.post <= S.lastPostId) return;
   api('/posts/' + ev.post).then(post => {
@@ -826,12 +834,13 @@ async function renderThreads(append = false) {
       const body = e.target.elements.body.value.trim();
       if (!title) { fail('Il titolo del thread è obbligatorio.'); e.target.elements.title.focus(); return; }
       if (!body) { fail('Il testo iniziale del thread è obbligatorio.'); e.target.elements.body.focus(); return; }
+      // Slug e oggetto board si catturano prima dell'await: se durante
+      // la POST si torna alle board e se ne apre un'altra, il thread
+      // nasce in quella giusta e briciola e back() restano coerenti.
+      // Fuori dal try: il catch ne ha bisogno per la guardia di vista.
+      const board0 = S.board;
+      const boardSlug = board0.slug;
       try {
-        // Slug e oggetto board si catturano prima dell'await: se durante
-        // la POST si torna alle board e se ne apre un'altra, il thread
-        // nasce in quella giusta e briciola e back() restano coerenti.
-        const board0 = S.board;
-        const boardSlug = board0.slug;
         const res = await api('/boards/' + boardSlug + '/threads', { method: 'POST', body: JSON.stringify({ title, body }) });
         say('Thread ' + res.thread + ' creato.');
         if (S.board !== board0) S.board = board0;
@@ -842,7 +851,14 @@ async function renderThreads(append = false) {
         // vecchio si salterebbero gli eventi del thread appena creato.
         S.esCursor = 0;
         await renderThread(true);
-      } catch (err) { if (!err.sessionExpired) fail(err.message); }
+      } catch (err) {
+        if (err.sessionExpired) return;
+        // Vista cambiata durante la POST (Esc): l'errore non parla sulla
+        // vista subentrata. Guardia di vista, non di generazione: la
+        // paginazione avanza _renderGen senza cambiare vista.
+        if (S.view !== 'threads' || !S.board || S.board.slug !== boardSlug) return;
+        fail(err.message);
+      }
     } },
       el('h3', { text: 'Nuovo thread in ' + (S.board.title || S.board.slug) }),
       el('label', { for: 'nt-title' }, 'Titolo'),
@@ -1000,33 +1016,46 @@ async function renderThread(fresh) {
           const body = ta.value.trim();
           if (!body) { fail('Il messaggio è vuoto.'); ta.focus(); return; }
           ta.disabled = true;
+          // L'id del thread si cattura prima di ogni await: serve sia alla
+          // POST (la vista potrebbe cambiare nel mezzo) sia al catch
+          // (guardia di vista sull'errore). Fuori dal try per questo.
+          const threadId = S.thread.id;
           try {
-            // L'id del thread si cattura prima dell'await: se durante la
-            // POST la vista cambia (Esc), il cursore non prende l'id di un
-            // post di un thread che non si sta guardando e l'append non
-            // va su #posts mancante (TypeError che mangia la conferma).
-            const threadId = S.thread.id;
             const res = await api('/threads/' + threadId + '/posts', { method: 'POST', body: JSON.stringify({ body }) });
             ta.value = '';
             // Il post è pubblicato davvero: l'annuncio resta fuori dalla
             // guardia, qualsiasi cosa sia successo alla vista nel mezzo.
             say('Post ' + res.post + ' pubblicato.');
             const sameThread = S.thread && S.thread.id === threadId;
-            // Il cursore si aggiorna solo se il thread è ancora quello, e
-            // subito: se l'evento SSE dello stesso post arrivasse prima,
-            // verrebbe scartato (ev.post <= lastPostId) e non
-            // sovrascriverebbe l'annuncio.
-            if (sameThread) S.lastPostId = Math.max(S.lastPostId, res.post);
-            const post = await api('/posts/' + res.post);
-            const list = $('#posts');
-            // Il flusso SSE potrebbe aver già aggiunto lo stesso post:
-            // controllo anti-duplicato. Se la vista è cambiata, niente
-            // append su una lista che non c'è più.
-            if (sameThread && list && !S.posts.some(x => x.id === post.id)) {
-              S.posts.push(post);
-              list.append(renderPost(post));
+            // Segnaposto del post proprio: l'eco SSE non lo processa in
+            // parallelo, e il cursore avanza solo dopo l'append. Se la
+            // GET del post fallisce, il cursore non è avanzato e l'eco —
+            // o il primo evento successivo — recupera il post da sé.
+            const own = res.post;
+            S._ownPost = own;
+            try {
+              const post = await api('/posts/' + own);
+              const list = $('#posts');
+              // Il flusso SSE potrebbe aver già aggiunto lo stesso post:
+              // controllo anti-duplicato. Se la vista è cambiata, niente
+              // append su una lista che non c'è più.
+              if (sameThread && list && !S.posts.some(x => x.id === post.id)) {
+                S.posts.push(post);
+                list.append(renderPost(post));
+              }
+              if (sameThread) S.lastPostId = Math.max(S.lastPostId, own);
+            } finally {
+              if (S._ownPost === own) S._ownPost = null;
             }
-          } catch (err) { if (!err.sessionExpired) fail(err.message); }
+          } catch (err) {
+            if (err.sessionExpired) return;
+            // Vista cambiata durante la POST (Esc): l'errore non parla
+            // sulla vista subentrata. La guardia è di vista, non di
+            // generazione: la paginazione avanza _renderGen senza
+            // cambiare vista e zittirebbe un errore vero.
+            if (S.view !== 'thread' || !S.thread || S.thread.id !== threadId) return;
+            fail(err.message);
+          }
           ta.disabled = false;
           ta.focus();
         },
