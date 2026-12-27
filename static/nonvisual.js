@@ -109,6 +109,9 @@ function resetSession() {
   S.posts = [];
   S.lastPostId = 0;
   S.esCursor = 0;
+  S.threadsOffset = 0;
+  // TTS.rate resta: è una preferenza del dispositivo, non stato di
+  // sessione (torna comunque a 1 al reload della pagina).
   stopEvents();
   TTS.stop(false);
   $('#conn').textContent = 'Non connesso.';
@@ -634,8 +637,12 @@ function setView(name) {
     TTS.stop(false);
     TTS.queue = [];
     TTS.idx = 0;
+    // Gli eventi si fermano solo quando si lascia davvero la vista:
+    // se stopEvents() girasse anche a vista invariata, la guardia
+    // `if (!S.esAbort)` di renderThread sarebbe sempre vera e ogni
+    // paginazione chiuderebbe e riaprirebbe il flusso per niente.
+    stopEvents();
   }
-  stopEvents();
   renderCrumbs();
 }
 
@@ -1213,7 +1220,10 @@ async function boot() {
       renderBoards();
       return;
     } catch (err) {
-      renderLogin('La sessione salvata non è più valida: ' + err.message);
+      // Se il 401 ha già portato al login (handleSessionExpired), non
+      // renderizzare di nuovo: doppio render, doppio focus, e il secondo
+      // fail() cancellerebbe l'annuncio del primo.
+      if (!S.__sessionExpired) renderLogin('La sessione salvata non è più valida: ' + err.message);
       return;
     }
   }
