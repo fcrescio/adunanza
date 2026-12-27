@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Adunanza — client non-vedente</title>
+<meta name="description" content="Client testuale e vocale per Adunanza, utilizzabile senza vedere lo schermo.">
+<link rel="stylesheet" href="/static/nonvisual.css">
+<script src="/static/nonvisual.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Salta al contenuto principale</a>
+
+<header>
+  <h1>Adunanza · client non-vedente</h1>
+  <p id="conn" role="status">Non connesso.</p>
+</header>
+
+<nav id="crumbs" aria-label="Percorso di navigazione" hidden></nav>
+
+<main id="main" tabindex="-1">
+  <section id="view"></section>
+</main>
+
+<section id="audiobar" aria-label="Controlli della lettura vocale" hidden>
+  <h2 class="visually-hidden">Lettura vocale</h2>
+  <!-- Indicatore visivo, non announce: gli stati passano da #live (#alert per gli errori). -->
+  <p id="tts-status">Lettura ferma.</p>
+  <div class="tts-controls">
+    <button type="button" id="tts-toggle" aria-pressed="false" aria-keyshortcuts="Alt+p">Lettura vocale</button>
+    <button type="button" id="tts-stop" aria-keyshortcuts="Alt+f">Ferma</button>
+    <button type="button" id="tts-prev" aria-keyshortcuts="Alt+,">Post precedente</button>
+    <button type="button" id="tts-next" aria-keyshortcuts="Alt+.">Post successivo</button>
+    <button type="button" id="tts-slower" aria-keyshortcuts="Alt+-">Velocità −</button>
+    <span id="tts-rate">Velocità 1×</span>
+    <button type="button" id="tts-faster" aria-keyshortcuts="Alt+=">Velocità +</button>
+  </div>
+</section>
+
+<footer>
+  <p>
+    Scorciatoie da tastiera (con Alt, per non collidere con la modalità browse dello screen reader):
+    premi <kbd>Alt+h</kbd> per l’elenco completo.
+    <button type="button" id="music-btn" aria-pressed="false" aria-keyshortcuts="Alt+m" hidden>Musica di sottofondo</button>
+    <button type="button" id="help-btn" aria-keyshortcuts="Alt+h">Scorciatoie e aiuto</button>
+    <button type="button" id="logout-btn" hidden>Esci</button>
+  </p>
+</footer>
+
+<div id="live" class="visually-hidden" role="status" aria-live="polite"></div>
+<div id="alert" class="visually-hidden" role="alert" aria-live="assertive"></div>
+
+<dialog id="help" aria-labelledby="help-title">
+  <h2 id="help-title">Scorciatoie da tastiera</h2>
+  <p>Le lettere da sole sono occupate dalla modalità browse di NVDA/JAWS,
+  quindi le scorciatoie usano il tasto Alt.</p>
+  <dl>
+    <dt><kbd>Alt+h</kbd></dt><dd>apre e chiude questa finestra</dd>
+    <dt><kbd>Esc</kbd></dt><dd>chiude la finestra; nelle altre viste torna indietro (thread → board → board list)</dd>
+    <dt><kbd>Alt+p</kbd></dt><dd>avvia, mette in pausa o riprende la lettura vocale</dd>
+    <dt><kbd>Alt+f</kbd></dt><dd>ferma la lettura vocale</dd>
+    <dt><kbd>Alt+,</kbd> e <kbd>Alt+.</kbd></dt><dd>post precedente / successivo nella coda di lettura</dd>
+    <dt><kbd>Alt+-</kbd> e <kbd>Alt+=</kbd></dt><dd>velocità della lettura giù / su. <kbd>Alt+-</kbd> è lo stesso tasto su tutti i layout; <kbd>Alt+=</kbd> è il tasto «=» del layout US — su tastiera italiana è il tasto «ì»</dd>
+    <dt><kbd>Alt+r</kbd></dt><dd>porta il cursore nel campo di risposta</dd>
+    <dt><kbd>Alt+m</kbd></dt><dd>accende e spegne la musica di sottofondo (indipendente dalla voce)</dd>
+    <dt><kbd>Alt+n</kbd></dt><dd>nuovo thread (nella vista di una board)</dd>
+  </dl>
+  <p>La lettura vocale usa la sintesi del browser ed è separata dallo screen reader:
+  premila solo quando vuoi ascoltare i post, così le due voci non si sovrappongono.
+  Con la musica accesa, questa si abbassa da sola mentre parla la voce (ducking)
+  e torna del tutto quando la voce tace.</p>
+  <form method="dialog"><button type="submit">Chiudi</button></form>
+</dialog>
+
+<noscript><p>Questo client richiede JavaScript. L’interfaccia web classica di Adunanza resta utilizzabile anche senza.</p></noscript>
+</body>
+</html>
