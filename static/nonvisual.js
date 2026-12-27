@@ -24,6 +24,8 @@ const S = {
   threadsOffset: 0,
   esAbort: null,       // AbortController del flusso eventi
   esCursor: 0,
+  _renderGen: 0,       // contatore di generazione: un render che non è
+                       // più quello corrente esce dopo l'await
 };
 
 const PAGE = 50;
@@ -767,6 +769,7 @@ function renderLogin(reason) {
 
 async function renderBoards() {
   setView('boards');
+  const gen = ++S._renderGen;
   const v = view();
   v.textContent = '';
   const h = heading('Board');
@@ -775,6 +778,9 @@ async function renderBoards() {
   v.append(status);
   try {
     const boards = await api('/boards');
+    // Render stantio: nel frattempo la vista è cambiata (es. Esc verso i
+    // thread) — non appendare sopra la vista nuova né annunciare.
+    if (gen !== S._renderGen) return;
     status.remove();
     if (!boards.length) { v.append(el('p', {}, 'Nessuna board disponibile.')); return; }
     const list = el('ul', { class: 'boards' });
@@ -801,6 +807,7 @@ async function renderBoards() {
 
 async function renderThreads(append = false) {
   setView('threads');
+  const gen = ++S._renderGen;
   const v = view();
   if (!append) { v.textContent = ''; S.threadsOffset = 0; }
   const h = heading('Board: ' + (S.board.title || S.board.slug));
@@ -840,6 +847,9 @@ async function renderThreads(append = false) {
   }
   try {
     const rows = await api(`/boards/${encodeURIComponent(S.board.slug)}/threads?limit=${PAGE}&after=${S.threadsOffset}`);
+    // Render stantio: la vista è cambiata durante il fetch (es. Esc verso
+    // le board) — non appendare la lista sopra la vista nuova.
+    if (gen !== S._renderGen) return;
     status?.remove();
     let list = $('#thread-list');
     if (!list) {
@@ -925,6 +935,7 @@ function renderPost(post) {
 
 async function renderThread(fresh) {
   setView('thread');
+  const gen = ++S._renderGen;
   const v = view();
   // Si pulisce quando si arriva da un'altra vista o si cambia thread:
   // con renderThread(false) la vista va invece preservata (paginazione),
@@ -941,6 +952,11 @@ async function renderThread(fresh) {
   }
   try {
     const data = await api(`/threads/${S.thread.id}?limit=${PAGE}&after=${S.lastPostId}`);
+    // Render stantio: nel frattempo la vista è cambiata (Esc, o un secondo
+    // openThread) — non appendare post, form e flusso eventi su una vista
+    // che non è più quella corrente, né sporcare S.lastPostId con id di
+    // un altro thread.
+    if (gen !== S._renderGen) return;
     $('#thread-status')?.remove();
     let list = $('#posts');
     if (!list) {
