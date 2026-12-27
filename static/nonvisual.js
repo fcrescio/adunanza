@@ -697,6 +697,9 @@ function focusHeading(h) {
 
 function renderLogin(reason) {
   setView('login');
+  // Il login invalida i render in volo: un fetch partito prima del
+  // logout (o di un 401) non deve poter appendare nella vista di login.
+  ++S._renderGen;
   const v = view();
   v.textContent = '';
   const h = heading('Accedi a Adunanza');
@@ -796,7 +799,7 @@ async function renderBoards() {
     v.append(list);
     focusHeading(h);
   } catch (err) {
-    if (err.sessionExpired) return; // il login è già stato renderizzato
+    if (err.sessionExpired || gen !== S._renderGen) return; // 401 → login già renderizzato; render stantio → esce in silenzio
     status.textContent = '';
     fail(err.message);
     v.append(el('p', {}, 'Impossibile caricare le board. ', el('button', { type: 'button', onclick: () => renderLogin() }, 'Torna all’accesso')));
@@ -882,7 +885,7 @@ async function renderThreads(append = false) {
     }
     if (!append) focusHeading(h);
   } catch (err) {
-    if (err.sessionExpired) return; // il login è già stato renderizzato
+    if (err.sessionExpired || gen !== S._renderGen) return; // 401 → login già renderizzato; render stantio → esce in silenzio
     if (status) status.textContent = '';
     fail(err.message);
   }
@@ -1036,7 +1039,7 @@ async function renderThread(fresh) {
     if (!S.esAbort) streamEvents(S.thread.id);
     if (fresh) focusHeading(h);
   } catch (err) {
-    if (err.sessionExpired) return; // il login è già stato renderizzato
+    if (err.sessionExpired || gen !== S._renderGen) return; // 401 → login già renderizzato; render stantio → esce in silenzio
     $('#thread-status')?.remove();
     fail(err.message);
   }
