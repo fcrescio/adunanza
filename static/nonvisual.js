@@ -136,7 +136,12 @@ async function api(path, opts = {}) {
   const res = await fetch(S.server + '/api/v1' + path, Object.assign({}, opts, { headers }));
   if (res.status === 401) {
     handleSessionExpired();
-    throw new Error('Credenziali non valide o token scaduto. Effettua di nuovo l’accesso.');
+    // Errore marcato: i catch delle viste lo riconoscono e escono in
+    // silenzio, senza sovrascrivere l'annuncio di sessione scaduta né
+    // appendere contenuti nella vista di login appena renderizzata.
+    const e = new Error('Credenziali non valide o token scaduto. Effettua di nuovo l’accesso.');
+    e.sessionExpired = true;
+    throw e;
   }
   if (!res.ok) {
     let detail = 'Errore ' + res.status;
@@ -610,6 +615,10 @@ function handleEventJson(ev) {
   if (ev.post <= S.lastPostId) return;
   api('/posts/' + ev.post).then(post => {
     if (S.view !== 'thread' || !S.thread || post.thread !== S.thread.id) return;
+    // Re-controllo dopo l'await: nel frattempo il form di risposta può
+    // aver già gestito lo stesso post (cursore aggiornato), e l'annuncio
+    // non deve sovrascrivere «Post N pubblicato.» con «Nuovo post…».
+    if (ev.post <= S.lastPostId) return;
     if (S.posts.some(p => p.id === post.id)) return;
     S.posts.push(post);
     S.lastPostId = Math.max(S.lastPostId, post.id);
@@ -720,6 +729,7 @@ function renderLogin(reason) {
       showAudioBar(true);
       renderBoards();
     } catch (err) {
+      if (err.sessionExpired) return; // handleSessionExpired ha già renderizzato il login
       error.textContent = err.message;
       fail(err.message);
     }
@@ -769,6 +779,7 @@ async function renderBoards() {
     v.append(list);
     focusHeading(h);
   } catch (err) {
+    if (err.sessionExpired) return; // il login è già stato renderizzato
     status.textContent = '';
     fail(err.message);
     v.append(el('p', {}, 'Impossibile caricare le board. ', el('button', { type: 'button', onclick: () => renderLogin() }, 'Torna all’accesso')));
@@ -804,7 +815,7 @@ async function renderThreads(append = false) {
         // vecchio si salterebbero gli eventi del thread appena creato.
         S.esCursor = 0;
         await renderThread(true);
-      } catch (err) { fail(err.message); }
+      } catch (err) { if (!err.sessionExpired) fail(err.message); }
     } },
       el('h3', { text: 'Nuovo thread in ' + (S.board.title || S.board.slug) }),
       el('label', { for: 'nt-title' }, 'Titolo'),
@@ -850,6 +861,7 @@ async function renderThreads(append = false) {
     }
     if (!append) focusHeading(h);
   } catch (err) {
+    if (err.sessionExpired) return; // il login è già stato renderizzato
     if (status) status.textContent = '';
     fail(err.message);
   }
@@ -948,9 +960,13 @@ async function renderThread(fresh) {
           try {
             const res = await api('/threads/' + S.thread.id + '/posts', { method: 'POST', body: JSON.stringify({ body }) });
             ta.value = '';
+            // Il cursore si aggiorna subito, dall'id della risposta POST:
+            // se l'evento SSE dello stesso post arrivasse prima, verrebbe
+            // scartato (ev.post <= lastPostId) e non sovrascriverebbe
+            // l'annuncio «Post N pubblicato.» con «Nuovo post…».
+            S.lastPostId = Math.max(S.lastPostId, res.post);
             say('Post ' + res.post + ' pubblicato.');
             const post = await api('/posts/' + res.post);
-            S.lastPostId = Math.max(S.lastPostId, post.id);
             // Il flusso SSE potrebbe aver già aggiunto lo stesso post:
             // controllo anti-duplicato prima di renderizzare.
             let article = document.querySelector(`article.post[data-post="${post.id}"]`);
@@ -962,7 +978,7 @@ async function renderThread(fresh) {
             // Il post è già a schermo (arrivo dall'SSE o da una risposta
             // precedente): niente focus duplicato. Il focus resta nel campo
             // di risposta, così si può pubblicare di seguito.
-          } catch (err) { fail(err.message); }
+          } catch (err) { if (!err.sessionExpired) fail(err.message); }
           ta.disabled = false;
           ta.focus();
         },
@@ -986,6 +1002,7 @@ async function renderThread(fresh) {
     if (!S.esAbort) streamEvents(S.thread.id);
     if (fresh) focusHeading(h);
   } catch (err) {
+    if (err.sessionExpired) return; // il login è già stato renderizzato
     $('#thread-status')?.remove();
     fail(err.message);
   }
@@ -1001,11 +1018,15 @@ async function gotoPost(postId) {
     const post = await api('/posts/' + postId);
     const thread = await api('/threads/' + post.thread);
     const boards = await api('/boards');
+    const sameThread = S.thread && S.thread.id === thread.id;
     S.board = boards.find(x => x.slug === thread.board) || { slug: thread.board, title: thread.board };
     S.thread = { id: thread.id, title: thread.title, board: thread.board };
     S.posts = [];
     S.lastPostId = 0;
-    S.esCursor = 0;
+    // Il cursore eventi si azzera solo cambiando thread: se il thread è
+    // già aperto, il flusso SSE in corso e la coda di lettura restano
+    // validi e non vanno forzati a riconnettersi.
+    if (!sameThread) S.esCursor = 0;
     await renderThread(true);
     let article = document.querySelector(`article.post[data-post="${postId}"]`);
     // Il post citato può stare oltre la prima pagina: si caricano i
@@ -1021,7 +1042,7 @@ async function gotoPost(postId) {
     } else {
       fail(`Post ${postId} non trovato in questo thread.`);
     }
-  } catch (err) { fail(err.message); }
+  } catch (err) { if (!err.sessionExpired) fail(err.message); }
 }
 
 /* --------------------------------------------------- musica e ducking -- */
