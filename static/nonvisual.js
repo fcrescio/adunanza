@@ -827,9 +827,15 @@ async function renderThreads(append = false) {
       if (!title) { fail('Il titolo del thread è obbligatorio.'); e.target.elements.title.focus(); return; }
       if (!body) { fail('Il testo iniziale del thread è obbligatorio.'); e.target.elements.body.focus(); return; }
       try {
-        const res = await api('/boards/' + S.board.slug + '/threads', { method: 'POST', body: JSON.stringify({ title, body }) });
+        // Slug e oggetto board si catturano prima dell'await: se durante
+        // la POST si torna alle board e se ne apre un'altra, il thread
+        // nasce in quella giusta e briciola e back() restano coerenti.
+        const board0 = S.board;
+        const boardSlug = board0.slug;
+        const res = await api('/boards/' + boardSlug + '/threads', { method: 'POST', body: JSON.stringify({ title, body }) });
         say('Thread ' + res.thread + ' creato.');
-        S.thread = { id: res.thread, title, board: S.board.slug };
+        if (S.board !== board0) S.board = board0;
+        S.thread = { id: res.thread, title, board: boardSlug };
         S.posts = [];
         S.lastPostId = 0;
         // Cursore eventi azzerato: viene da un altro thread, con `after`
@@ -995,26 +1001,31 @@ async function renderThread(fresh) {
           if (!body) { fail('Il messaggio è vuoto.'); ta.focus(); return; }
           ta.disabled = true;
           try {
-            const res = await api('/threads/' + S.thread.id + '/posts', { method: 'POST', body: JSON.stringify({ body }) });
+            // L'id del thread si cattura prima dell'await: se durante la
+            // POST la vista cambia (Esc), il cursore non prende l'id di un
+            // post di un thread che non si sta guardando e l'append non
+            // va su #posts mancante (TypeError che mangia la conferma).
+            const threadId = S.thread.id;
+            const res = await api('/threads/' + threadId + '/posts', { method: 'POST', body: JSON.stringify({ body }) });
             ta.value = '';
-            // Il cursore si aggiorna subito, dall'id della risposta POST:
-            // se l'evento SSE dello stesso post arrivasse prima, verrebbe
-            // scartato (ev.post <= lastPostId) e non sovrascriverebbe
-            // l'annuncio «Post N pubblicato.» con «Nuovo post…».
-            S.lastPostId = Math.max(S.lastPostId, res.post);
+            // Il post è pubblicato davvero: l'annuncio resta fuori dalla
+            // guardia, qualsiasi cosa sia successo alla vista nel mezzo.
             say('Post ' + res.post + ' pubblicato.');
+            const sameThread = S.thread && S.thread.id === threadId;
+            // Il cursore si aggiorna solo se il thread è ancora quello, e
+            // subito: se l'evento SSE dello stesso post arrivasse prima,
+            // verrebbe scartato (ev.post <= lastPostId) e non
+            // sovrascriverebbe l'annuncio.
+            if (sameThread) S.lastPostId = Math.max(S.lastPostId, res.post);
             const post = await api('/posts/' + res.post);
+            const list = $('#posts');
             // Il flusso SSE potrebbe aver già aggiunto lo stesso post:
-            // controllo anti-duplicato prima di renderizzare.
-            let article = document.querySelector(`article.post[data-post="${post.id}"]`);
-            if (!S.posts.some(x => x.id === post.id)) {
+            // controllo anti-duplicato. Se la vista è cambiata, niente
+            // append su una lista che non c'è più.
+            if (sameThread && list && !S.posts.some(x => x.id === post.id)) {
               S.posts.push(post);
-              article = renderPost(post);
-              $('#posts').append(article);
+              list.append(renderPost(post));
             }
-            // Il post è già a schermo (arrivo dall'SSE o da una risposta
-            // precedente): niente focus duplicato. Il focus resta nel campo
-            // di risposta, così si può pubblicare di seguito.
           } catch (err) { if (!err.sessionExpired) fail(err.message); }
           ta.disabled = false;
           ta.focus();
@@ -1051,10 +1062,15 @@ async function loadMorePosts() {
 
 /* Salta a un post citato altrove: apre il thread di destinazione e ci va. */
 async function gotoPost(postId) {
+  const gen0 = S._renderGen;
   try {
     const post = await api('/posts/' + postId);
     const thread = await api('/threads/' + post.thread);
     const boards = await api('/boards');
+    // Navigazione interrotta (Esc durante i fetch): la generazione è
+    // cambiata, la vista di partenza non è più quella corrente — non
+    // renderizzare né annunciare esiti su una vista superata.
+    if (S._renderGen !== gen0) return;
     const sameThread = S.thread && S.thread.id === thread.id;
     S.board = boards.find(x => x.slug === thread.board) || { slug: thread.board, title: thread.board };
     S.thread = { id: thread.id, title: thread.title, board: thread.board };
@@ -1065,12 +1081,16 @@ async function gotoPost(postId) {
     // validi e non vanno forzati a riconnettersi.
     if (!sameThread) S.esCursor = 0;
     await renderThread(true);
+    // Piazza di sicurezza: se la vista non è più questo thread (Esc arrivato
+    // durante il render), non cercare l'articolo né annunciare «non trovato».
+    if (S.view !== 'thread' || !S.thread || S.thread.id !== thread.id) return;
     let article = document.querySelector(`article.post[data-post="${postId}"]`);
     // Il post citato può stare oltre la prima pagina: si caricano i
     // post successivi finché compare, o finché non c'è niente da caricare.
     let guard = 0;
     while (!article && $('#more-posts') && guard++ < 20) {
       await loadMorePosts();
+      if (S.view !== 'thread' || !S.thread || S.thread.id !== thread.id) return;
       article = document.querySelector(`article.post[data-post="${postId}"]`);
     }
     if (article) {
@@ -1079,7 +1099,10 @@ async function gotoPost(postId) {
     } else {
       fail(`Post ${postId} non trovato in questo thread.`);
     }
-  } catch (err) { if (!err.sessionExpired) fail(err.message); }
+  } catch (err) {
+    if (err.sessionExpired || S._renderGen !== gen0) return;
+    fail(err.message);
+  }
 }
 
 /* --------------------------------------------------- musica e ducking -- */
