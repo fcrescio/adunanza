@@ -620,16 +620,19 @@ function handleEventJson(ev) {
     // non deve sovrascrivere «Post N pubblicato.» con «Nuovo post…».
     if (ev.post <= S.lastPostId) return;
     if (S.posts.some(p => p.id === post.id)) return;
+    // Vista in transizione (es. gotoPost l'ha appena svuotata, il fetch
+    // fresh è in volo): non pushare né avanzare il cursore — il fetch
+    // fresh ricreerà il post, e niente resterebbe in S.posts fuori dal
+    // DOM con il dedup di renderThread che lo salterebbe.
+    const list = $('#posts');
+    if (!list) return;
     S.posts.push(post);
     S.lastPostId = Math.max(S.lastPostId, post.id);
     const article = renderPost(post);
-    const list = $('#posts');
-    if (list) {
-      list.append(article);
-      if (list.children.length > 200) list.firstElementChild.remove();
-    }
+    list.append(article);
+    if (list.children.length > 200) list.firstElementChild.remove();
     TTS.announcePost(post);
-  }).catch(err => fail('Aggiornamento post: ' + err.message));
+  }).catch(err => { if (!err.sessionExpired) fail('Aggiornamento post: ' + err.message); });
 }
 
 /* ------------------------------------------------------- render: view -- */
@@ -646,6 +649,11 @@ function setView(name) {
     TTS.stop(false);
     TTS.queue = [];
     TTS.idx = 0;
+    // renderThread svuota la vista solo se la chiave non corrisponde:
+    // uscendo dalla vista thread la chiave va invalidata, altrimenti
+    // tornando allo stesso thread (Esc → riapri, logout → login →
+    // riapri) la vista precedente resterebbe appesa sopra i post.
+    S._threadViewKey = null;
     // Gli eventi si fermano solo quando si lascia davvero la vista:
     // se stopEvents() girasse anche a vista invariata, la guardia
     // `if (!S.esAbort)` di renderThread sarebbe sempre vera e ogni
@@ -1065,6 +1073,15 @@ async function ensureMusic() {
     const res = await fetch(S.server + '/api/v1/artifacts/' + MUSIC.artifactId + '/download', {
       headers: { 'Authorization': 'Bearer ' + S.token },
     });
+    if (res.status === 401) {
+      // Sessione scaduta: il ritorno al login lo gestisce
+      // handleSessionExpired; niente messaggio generico sulla musica
+      // che sovrascriverebbe il suo annuncio.
+      handleSessionExpired();
+      const e = new Error('Sessione scaduta.');
+      e.sessionExpired = true;
+      throw e;
+    }
     if (!res.ok) throw new Error('download non riuscito (' + res.status + ')');
     const blob = await res.blob();
     MUSIC.audio = new Audio(URL.createObjectURL(blob));
@@ -1080,7 +1097,7 @@ async function ensureMusic() {
     MUSIC.loaded = true;
     return true;
   } catch (err) {
-    fail('Musica non disponibile: ' + err.message);
+    if (!err.sessionExpired) fail('Musica non disponibile: ' + err.message);
     return false;
   }
 }
