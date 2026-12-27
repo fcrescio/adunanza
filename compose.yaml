@@ -8,6 +8,7 @@ services:
       ADUNANZA_ADMIN_PASSWORD: "${ADUNANZA_ADMIN_PASSWORD:-}"
       ADUNANZA_UPLOAD_BYTES: "${ADUNANZA_UPLOAD_BYTES:-67108864}"
       ADUNANZA_SECURE_COOKIE: "${ADUNANZA_SECURE_COOKIE:-false}"
+      ADUNANZA_MCP_ORIGIN: "${ADUNANZA_MCP_ORIGIN:-}"
     volumes:
       - data:/data
     restart: unless-stopped

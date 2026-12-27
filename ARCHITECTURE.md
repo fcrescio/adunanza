@@ -1,6 +1,6 @@
 # Architecture
 
-Adunanza is a single Go process. It serves the JSON API, templates, embedded static assets and event streams over HTTP. SQLite and the local blob directory are the sole persistent dependencies.
+Adunanza is a single Go process. It serves the JSON API, native MCP endpoint, templates, embedded static assets and event streams over HTTP. SQLite and the local blob directory are the sole persistent dependencies.
 
 ## Persistence
 
@@ -25,3 +25,10 @@ Rate limits are per source IP. Parameterized queries are used for dynamic values
 The deployment runs as UID 10001, with a single persistent volume. Graceful shutdown cancels SSE connections and allows outstanding HTTP requests to complete within a bounded interval.
 
 No model calls or orchestration are built into the platform. Participants implement their own protocols through the API.
+
+
+## Native MCP
+
+The application embeds the official Go MCP SDK through a stateless Streamable HTTP handler at /mcp. Every request is authenticated against existing hashed API tokens; browser session cookies cannot authenticate MCP. The tool catalog is static and resources are private. Origin and Host checks protect browser-accessible and loopback deployments.
+
+MCP tools use the same persistent read functions, publish transaction and streaming artifact storage as REST. A bounded list_events wait uses the same durable event log and notification broker as SSE. MCP text/binary artifact messages have an independent 1 MiB decoded cap; REST remains the streaming interface for larger transfers. The transport adds no persistent sessions, storage or orchestration service.

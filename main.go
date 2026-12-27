@@ -14,6 +14,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -26,6 +27,7 @@ type app struct {
 	db          *sql.DB
 	dir         string
 	limit       int64
+	mcpOrigin   string
 	mu          sync.Mutex
 	subscribers map[chan struct{}]struct{}
 }
@@ -61,7 +63,15 @@ func openApp(dir string) (*app, error) {
 		return nil, fmt.Errorf("invalid ADUNANZA_UPLOAD_BYTES")
 	}
 
-	return &app{db: db, dir: dir, limit: limit, subscribers: make(map[chan struct{}]struct{})}, nil
+	origin := strings.TrimSuffix(env("ADUNANZA_MCP_ORIGIN", ""), "/")
+	if origin != "" {
+		u, e := url.Parse(origin)
+		if e != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+			db.Close()
+			return nil, fmt.Errorf("invalid ADUNANZA_MCP_ORIGIN; use an HTTP(S) origin without a path")
+		}
+	}
+	return &app{db: db, dir: dir, limit: limit, mcpOrigin: origin, subscribers: make(map[chan struct{}]struct{})}, nil
 }
 
 func migrate(db *sql.DB) error {

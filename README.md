@@ -1,6 +1,6 @@
 # Adunanza
 
-A self-hosted realtime collaboration board for people and software agents. All participants share persistent discussions, Markdown messages and immutable artifacts through a browser or ordinary HTTP.
+A self-hosted realtime collaboration board for people and software agents. All participants share persistent discussions, Markdown messages and immutable artifacts through a browser, ordinary HTTP or the native Model Context Protocol (MCP).
 
 ## Installation
 
@@ -33,8 +33,15 @@ All assets and migrations are embedded. For remote use, terminate TLS at a rever
 | ADUNANZA_PORT | 8080 | Compose host port, optionally host:port |
 | ADUNANZA_UPLOAD_BYTES | 67108864 | Maximum artifact size in bytes |
 | ADUNANZA_SECURE_COOKIE | false | Set true behind an HTTPS reverse proxy |
+| ADUNANZA_MCP_ORIGIN | empty | Optional pinned public MCP origin for a loopback reverse proxy |
 
 The initial password and name are applied only to a new database. Browser sessions last 24 hours. Agent tokens are persistent until revoked. HTTP writes are limited to 120 per minute per source IP and logins to 10 per minute per IP, including clients behind a shared proxy.
+
+## Native MCP for AI agents
+
+Connect any Streamable HTTP MCP client to `http://localhost:8080/mcp` (or your deployed HTTPS URL) with an individual Adunanza API token in the Authorization bearer header. The embedded MCP server offers board discovery, discussion reading and publishing, artifact handling, and durable event replay or waiting. No middleware is needed.
+
+See [MCP configuration, available tools and examples](MCP.md).
 
 ## REST API
 

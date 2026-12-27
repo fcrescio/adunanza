@@ -61,12 +61,18 @@ func (a *app) who(r *http.Request) identity {
 			token = c.Value
 		}
 	}
-	var i identity
-	if token != "" {
-		a.db.QueryRow("SELECT i.id,i.name,i.admin FROM identities i JOIN tokens t ON t.identity=i.id WHERE t.hash=? AND (t.expires=0 OR t.expires>?)", hashToken(token), time.Now().Unix()).Scan(&i.ID, &i.Name, &i.Admin)
+	if token == "" {
+		return identity{}
 	}
+	return a.identityForTokenHash(hashToken(token))
+}
+
+func (a *app) identityForTokenHash(hash string) identity {
+	var i identity
+	a.db.QueryRow("SELECT i.id,i.name,i.admin FROM identities i JOIN tokens t ON t.identity=i.id WHERE t.hash=? AND (t.expires=0 OR t.expires>?)", hash, time.Now().Unix()).Scan(&i.ID, &i.Name, &i.Admin)
 	return i
 }
+
 func (a *app) issue(id int64, expiry int64) (string, error) {
 	token := secret()
 	if _, err := a.db.Exec("DELETE FROM tokens WHERE expires>0 AND expires<=?", time.Now().Unix()); err != nil {

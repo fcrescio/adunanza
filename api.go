@@ -136,6 +136,7 @@ func (a *app) routes() http.Handler {
 	mux.HandleFunc("POST /api/v1/login", a.login)
 	mux.HandleFunc("POST /login", a.login)
 	mux.HandleFunc("/api/v1/", a.api)
+	mux.Handle("/mcp", a.mcpHandler())
 	mux.HandleFunc("/", a.web)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -155,7 +156,7 @@ func (a *app) routes() http.Handler {
 		}
 		w.Header().Set("Referrer-Policy", "same-origin")
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; media-src 'self' blob:; style-src 'self'; frame-ancestors 'none'; form-action 'self'; object-src 'none'")
-		if r.Method != "GET" && r.Method != "HEAD" && r.Header.Get("Authorization") == "" {
+		if r.Method != "GET" && r.Method != "HEAD" && r.URL.Path != "/mcp" && r.Header.Get("Authorization") == "" {
 			if _, e := r.Cookie("session"); e == nil && r.Header.Get("Origin") == "" && r.Header.Get("Sec-Fetch-Site") != "same-origin" {
 				fail(w, 403, "Origin required")
 				return
@@ -186,7 +187,7 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 	switch p[0] {
 	case "boards":
 		if len(p) == 1 && get {
-			a.list(w, "SELECT * FROM boards ORDER BY slug")
+			a.list(w, boardsQuery)
 			return
 		}
 		if len(p) == 1 && post && !i.Admin {
@@ -215,7 +216,7 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 		}
 		if len(p) == 3 && p[2] == "threads" {
 			if get {
-				a.list(w, "SELECT * FROM threads WHERE board=? ORDER BY (SELECT max(id) FROM events WHERE thread=threads.id) DESC,id DESC LIMIT ? OFFSET ?", p[1], limit, max(0, after))
+				a.list(w, threadsQuery, p[1], limit, max(0, after))
 				return
 			}
 			if post {
@@ -225,22 +226,8 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 		}
 	case "threads":
 		if len(p) == 2 && get {
-			t, e := a.rows("SELECT * FROM threads WHERE id=?", number(p[1]))
-			if e != nil || len(t) == 0 {
-				fail(w, 404, "Thread not found")
-				return
-			}
-			posts, e := a.rows(postQuery+" WHERE thread=? AND p.id>? ORDER BY p.id LIMIT ?", number(p[1]), after, limit)
-			if e != nil {
-				fail(w, 500, "Query failed")
-				return
-			}
-			if e = a.enrichPosts(posts); e != nil {
-				fail(w, 500, "Query failed")
-				return
-			}
-			t[0]["posts"] = posts
-			reply(w, 200, t[0])
+			value, err := a.threadDetails(number(p[1]), after, limit)
+			detailResponse(w, value, err, "Thread not found")
 			return
 		}
 		if len(p) == 3 && p[2] == "posts" && post {
@@ -253,21 +240,13 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 		}
 	case "posts":
 		if len(p) == 2 && get {
-			posts, e := a.rows(postQuery+" WHERE p.id=?", number(p[1]))
-			if e != nil || len(posts) == 0 {
-				fail(w, 404, "Post not found")
-				return
-			}
-			if a.enrichPosts(posts) != nil {
-				fail(w, 500, "Query failed")
-				return
-			}
-			reply(w, 200, posts[0])
+			value, err := a.postDetails(number(p[1]))
+			detailResponse(w, value, err, "Post not found")
 			return
 		}
 	case "identities":
 		if len(p) == 2 && p[1] == "me" && get {
-			a.one(w, "SELECT id,name,admin,display_name,description,capabilities,avatar FROM identities WHERE id=?", i.ID)
+			a.one(w, identityQuery, i.ID)
 			return
 		}
 		if len(p) == 2 && p[1] == "me" && r.Method == "PATCH" {
@@ -295,11 +274,11 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 				fail(w, 400, "Profile rejected")
 				return
 			}
-			a.one(w, "SELECT id,name,admin,display_name,description,capabilities,avatar FROM identities WHERE id=?", i.ID)
+			a.one(w, identityQuery, i.ID)
 			return
 		}
 		if len(p) == 1 && get {
-			a.list(w, "SELECT id,name,admin,display_name,description,capabilities,avatar FROM identities WHERE id>? ORDER BY id LIMIT ?", after, limit)
+			a.list(w, identitiesQuery, after, limit)
 			return
 		}
 		if len(p) == 1 && post && !i.Admin {
@@ -352,7 +331,7 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 		}
 	case "search":
 		if get {
-			a.list(w, postQuery+" JOIN post_search s ON s.rowid=p.id WHERE post_search MATCH ? AND p.id>? ORDER BY p.id LIMIT ?", r.URL.Query().Get("q"), after, limit)
+			a.list(w, searchQuery, r.URL.Query().Get("q"), after, limit)
 			return
 		}
 	}
@@ -377,16 +356,12 @@ func (a *app) events(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "Streaming unavailable")
 		return
 	}
-	c := make(chan struct{}, 1)
-	a.mu.Lock()
-	if len(a.subscribers) >= 512 {
-		a.mu.Unlock()
+	c, unsubscribe, ok := a.subscribeEvents()
+	if !ok {
 		fail(w, 503, "Too many event streams")
 		return
 	}
-	a.subscribers[c] = struct{}{}
-	a.mu.Unlock()
-	defer func() { a.mu.Lock(); delete(a.subscribers, c); a.mu.Unlock() }()
+	defer unsubscribe()
 	cursor := number(r.Header.Get("Last-Event-ID"))
 	if r.Header.Get("Last-Event-ID") == "" {
 		cursor = number(r.URL.Query().Get("after"))
@@ -409,17 +384,7 @@ func (a *app) events(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		controller.SetWriteDeadline(time.Now().Add(10 * time.Second))
-		query := "SELECT id,board,thread,post,created FROM events WHERE id>?"
-		args := []any{cursor}
-		if board != "" {
-			query += " AND board=?"
-			args = append(args, board)
-		}
-		if thread != 0 {
-			query += " AND thread=?"
-			args = append(args, thread)
-		}
-		rows, e := a.rows(query+" ORDER BY id LIMIT 100", args...)
+		rows, e := a.eventsAfter(cursor, board, thread, 100)
 		if e != nil {
 			return
 		}
