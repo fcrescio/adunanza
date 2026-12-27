@@ -110,6 +110,7 @@ function resetSession() {
   S.lastPostId = 0;
   S.esCursor = 0;
   S.threadsOffset = 0;
+  S._deferredEv = null;
   // TTS.rate resta: è una preferenza del dispositivo, non stato di
   // sessione (torna comunque a 1 al reload della pagina).
   stopEvents();
@@ -621,11 +622,13 @@ function handleEventJson(ev) {
     if (ev.post <= S.lastPostId) return;
     if (S.posts.some(p => p.id === post.id)) return;
     // Vista in transizione (es. gotoPost l'ha appena svuotata, il fetch
-    // fresh è in volo): non pushare né avanzare il cursore — il fetch
-    // fresh ricreerà il post, e niente resterebbe in S.posts fuori dal
-    // DOM con il dedup di renderThread che lo salterebbe.
+    // fresh è in volo): accumula l'evento invece di scartarlo. Il cursore
+    // SSE/polling è già avanti di qui, e scartarlo lo perderebbe alla
+    // prossima riconnessione. renderThread rigiocherà la coda a fine
+    // fetch, quando #posts esiste: il controllo `ev.post <= S.lastPostId`
+    // scarta da sé gli eventi già coperti dal fetch fresh.
     const list = $('#posts');
-    if (!list) return;
+    if (!list) { (S._deferredEv = S._deferredEv || []).push(ev); return; }
     S.posts.push(post);
     S.lastPostId = Math.max(S.lastPostId, post.id);
     const article = renderPost(post);
@@ -955,6 +958,13 @@ async function renderThread(fresh) {
     if (posts.length === PAGE) {
       v.append(el('button', { type: 'button', id: 'more-posts', onclick: () => loadMorePosts() }, 'Carica altri post'));
     }
+    // Rigioca gli eventi accumulati mentre la vista era in transizione
+    // (finestra di gotoPost sullo stesso thread): ora che #posts esiste
+    // e il cursore è aggiornato, i già coperti dal fetch fresh si
+    // scartano da sé, gli altri vengono recuperati e appenditi.
+    const pend = S._deferredEv;
+    S._deferredEv = null;
+    for (const ev of pend || []) handleEventJson(ev);
     // Risposta
     if (!$('#reply-form')) {
       const form = el('form', {
