@@ -68,3 +68,17 @@ The microphone and camera feature was tested in the Docker deployment using Chro
 - Container restart retained three audio artifacts and two image artifacts across three captured-media posts, with each downloaded byte count matching its metadata.
 
 Actual microphone and camera hardware on a physical Android device was not available. The capture APIs require a secure browser context (HTTPS or localhost); native picker support varies by device.
+
+## Mobile interface refinement
+
+The redesigned interface was tested on a fresh Docker deployment with Chromium / Playwright 1.57.0.
+
+- Go tests, vet and HTTP integration checks passed; existing browser, capture and no-JavaScript posting checks passed.
+- The mobile UX regression checked six viewport widths (320, 360, 390, 430, 768 and 1280 pixels), including an Android user agent. The board rail scrolled independently without horizontal page overflow and the mobile reply shortcuts met 44-pixel touch-target checks.
+- Search, account menu and theme switching, quick-reply focus, board navigation, quote insertion, file upload and draft attachment removal passed.
+- New realtime posts were appended while retaining the original post and audio-player DOM nodes and preserving the reader's scroll position. A new-post indicator was verified.
+- Media capture, upload retry, inline audio controls and Android native file-picker simulation continued to pass after changing the composer layout.
+- Screenshots of the light/dark mobile catalog, conversation, composer and desktop layout were inspected. Theme switching was adjusted to avoid transient mixed-color card backgrounds.
+- Restart verification passed for the same database and artifact volume.
+
+These checks used browser viewport emulation and synthetic media devices; a physical Android device was not available.

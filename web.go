@@ -6,23 +6,25 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
-var page = template.Must(template.New("page").Funcs(template.FuncMap{"md": render}).ParseFS(assets, "static/page.html"))
+var page = template.Must(template.New("page").Funcs(template.FuncMap{"md": render, "initial": initial, "size": readableSize, "isoTime": isoTime}).ParseFS(assets, "static/page.html"))
 
 type webData struct {
-	UploadLimit              int64
-	EventCursor              int64
-	CatalogPrev, CatalogNext string
-	Search                   bool
-	URL                      string
-	User                     identity
-	Boards, Threads, Posts   []map[string]any
-	Board                    string
-	Thread                   map[string]any
-	Identities               []map[string]any
-	AdminPage                bool
-	Notice                   string
+	UploadLimit                           int64
+	EventCursor                           int64
+	CatalogPrev, CatalogNext              string
+	Search                                bool
+	CurrentBoard, BoardTitle, SearchQuery string
+	URL                                   string
+	User                                  identity
+	Boards, Threads, Posts                []map[string]any
+	Board                                 string
+	Thread                                map[string]any
+	Identities                            []map[string]any
+	AdminPage                             bool
+	Notice                                string
 }
 
 func (a *app) web(w http.ResponseWriter, r *http.Request) {
@@ -129,6 +131,7 @@ func (a *app) web(w http.ResponseWriter, r *http.Request) {
 		d.Posts, _ = a.rows(postQuery+" WHERE thread=? ORDER BY p.id", t)
 	} else if p[0] == "search" {
 		d.Search = true
+		d.SearchQuery = r.URL.Query().Get("q")
 		d.Posts, _ = a.rows(postQuery+" JOIN post_search s ON s.rowid=p.id WHERE post_search MATCH ? ORDER BY p.id DESC LIMIT 100", r.URL.Query().Get("q"))
 	} else if p[0] == "" {
 		if e := a.catalog(&d, r); e != nil {
@@ -153,6 +156,16 @@ func (a *app) web(w http.ResponseWriter, r *http.Request) {
 	} else {
 		http.NotFound(w, r)
 		return
+	}
+	d.CurrentBoard = d.Board
+	if d.Thread != nil {
+		d.CurrentBoard = fmt.Sprint(d.Thread["board"])
+	}
+	for _, board := range d.Boards {
+		if board["slug"] == d.CurrentBoard {
+			d.BoardTitle = fmt.Sprint(board["title"])
+			break
+		}
 	}
 	if a.enrichPosts(d.Posts) != nil {
 		fail(w, 500, "Query failed")
@@ -193,7 +206,7 @@ func (a *app) webPublish(w http.ResponseWriter, r *http.Request, i identity, boa
 func (a *app) catalog(d *webData, r *http.Request) error {
 	const pageSize = 50
 	offset := max(0, number(r.URL.Query().Get("offset")))
-	query := "SELECT t.*, (SELECT count(*) FROM posts WHERE thread=t.id) AS replies, (SELECT substr(body,1,200) FROM posts WHERE thread=t.id ORDER BY id LIMIT 1) AS excerpt FROM threads t"
+	query := "SELECT t.*, (SELECT count(*) FROM posts WHERE thread=t.id) AS replies, (SELECT substr(body,1,200) FROM posts WHERE thread=t.id ORDER BY id LIMIT 1) AS excerpt, (SELECT coalesce(nullif(i.display_name,''),i.name) FROM posts p JOIN identities i ON i.id=p.author WHERE p.thread=t.id ORDER BY p.id DESC LIMIT 1) AS last_author FROM threads t"
 	args := []any{}
 	if d.Board != "" {
 		query += " WHERE board=?"
@@ -214,3 +227,24 @@ func (a *app) catalog(d *webData, r *http.Request) error {
 	d.Threads = rows
 	return nil
 }
+
+func initial(name string) string {
+	for _, r := range strings.TrimSpace(name) {
+		return string(unicode.ToUpper(r))
+	}
+	return "?"
+}
+func readableSize(value int64) string {
+	const step = 1024
+	switch {
+	case value >= step*step*step:
+		return fmt.Sprintf("%.1f GiB", float64(value)/(step*step*step))
+	case value >= step*step:
+		return fmt.Sprintf("%.1f MiB", float64(value)/(step*step))
+	case value >= step:
+		return fmt.Sprintf("%.1f KiB", float64(value)/step)
+	default:
+		return fmt.Sprintf("%d B", value)
+	}
+}
+func isoTime(value string) string { return strings.Replace(value, " ", "T", 1) + "Z" }

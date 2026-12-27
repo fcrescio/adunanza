@@ -36,7 +36,7 @@ const path = require('node:path');
     });
     const page = await login(desktop);
     await page.goto(base+'/validation/');
-    await page.getByText('New thread', {exact:true}).click();
+    await page.getByRole('link',{name:'+ New thread',exact:true}).click();
     await page.locator('input[name=title]').fill('Device artifact capture');
     // Desktop webcam preview; cancellation releases the physical device.
     await page.getByRole('button',{name:'Take photo',exact:true}).click();

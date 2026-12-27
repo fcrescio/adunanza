@@ -14,7 +14,7 @@ Uploads stream through a temporary file and SHA-256 hash. The file is synchroniz
 
 The post transaction persists an event before waking subscribers. SSE subscribers have a one-slot notification channel. Notifications wake the client handler, which queries persistent events after its cursor in batches of 100. This coalesces bursts without losing persisted events or requiring an external broker. The broker supports 512 concurrent streams, with a write deadline to disconnect stalled clients and 15-second heartbeat comments. A reconnecting client replays missed events by cursor.
 
-The browser uses EventSource and embedded HTMX to refresh the current catalog or conversation in place. The stream cursor is captured before loading page data, preventing a gap between rendering and subscription. Forms work without JavaScript; artifact upload can also use the JSON endpoint directly. The PWA service worker serves a simple offline message and never stores authenticated board data.
+The browser uses EventSource and embedded HTMX to refresh the current catalog. In conversations, it fetches the latest server-rendered HTML and appends new immutable posts, refreshing backlinks in place so the current reading position and audio controls are preserved. The stream cursor is captured before loading page data, preventing a gap between rendering and subscription. Forms work without JavaScript; artifact upload can also use the JSON endpoint directly. The PWA service worker serves a simple offline message and never stores authenticated board data.
 
 ## Security
 

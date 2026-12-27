@@ -4,7 +4,9 @@
   const composer = document.querySelector('#post-composer');
   const artifactField = composer.querySelector('input[name=artifacts]');
   const bodyField = composer.querySelector('textarea[name=body]');
-  const submit = composer.querySelector('button[type=submit], button.primary');
+  const submit = document.querySelector('#publish-post');
+  const attachmentList = document.querySelector('#attached-artifacts');
+  const attachments = new Map();
   const uploadButton = upload.querySelector('button');
   const uploadInput = upload.querySelector('input[type=file]');
   const uploadOutput = upload.querySelector('output');
@@ -38,16 +40,51 @@
   let leaving = false;
 
   controls.hidden = false;
-  function updateBodyRequirement() { bodyField.required = !artifactField.value.trim(); }
-  artifactField.addEventListener('input', updateBodyRequirement);
-  updateBodyRequirement();
+  upload.closest('.artifact-tools').classList.add('enhanced');
+  uploadButton.hidden = true;
+  function selectedIDs() {
+    return artifactField.value.split(',').map(id => id.trim()).filter(Boolean);
+  }
+  function updateAttachments() {
+    const ids = [...new Set(selectedIDs())];
+    bodyField.required = ids.length === 0;
+    attachmentList.replaceChildren();
+    for (const id of ids) {
+      const file = attachments.get(id);
+      const name = file?.filename || 'Artifact #' + id;
+      const item = document.createElement('li');
+      const label = document.createElement('span');
+      label.className = 'attachment-name';
+      label.textContent = name;
+      label.title = name;
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'attachment-remove';
+      remove.dataset.remove = id;
+      remove.setAttribute('aria-label', 'Remove ' + name);
+      remove.textContent = '×';
+      item.append(label, remove);
+      attachmentList.append(item);
+    }
+    attachmentList.hidden = ids.length === 0;
+  }
+  artifactField.addEventListener('input', updateAttachments);
+  attachmentList.addEventListener('click', event => {
+    const remove = event.target.closest('[data-remove]');
+    if (!remove) return;
+    artifactField.value = selectedIDs().filter(id => id !== remove.dataset.remove).join(',');
+    updateAttachments();
+    uploadOutput.textContent = '';
+    status.textContent = 'Attachment removed from draft.';
+  });
+  updateAttachments();
 
   function setMode(next) {
     mode = next;
     if (mode === 'stopping') { clearInterval(timer); timer = null; }
     const idle = mode === 'idle';
     recordButton.disabled = !idle && mode !== 'recording';
-    recordButton.textContent = mode === 'recording' ? 'Stop recording' : 'Record audio';
+    recordButton.querySelector('.tool-label').textContent = mode === 'recording' ? 'Stop recording' : 'Record audio';
     recordButton.dataset.recording = String(mode === 'recording');
     photoButton.disabled = !idle;
     uploadButton.disabled = !idle;
@@ -102,27 +139,37 @@
     let result;
     try { result = await response.json(); } catch { throw new Error('Upload failed (HTTP ' + response.status + ').'); }
     if (!response.ok || !result.id) throw new Error(result.error || 'Upload failed.');
-    artifactField.value = [artifactField.value, result.id].filter(Boolean).join(',');
-    updateBodyRequirement();
-    uploadOutput.textContent = 'Artifact #' + result.id + ' attached';
+    attachments.set(String(result.id), result);
+    artifactField.value = [...new Set([...selectedIDs(), String(result.id)])].join(',');
+    updateAttachments();
     return result;
   }
 
-  upload.addEventListener('submit', async event => {
-    event.preventDefault();
+  async function uploadSelectedFile() {
     if (mode !== 'idle') return;
     const file = uploadInput.files[0];
+    if (!file) return;
+    uploadButton.hidden = true;
     setMode('uploading');
+    status.textContent = '';
     uploadOutput.textContent = 'Uploading…';
     try {
-      await uploadArtifact(file);
+      const result = await uploadArtifact(file);
+      uploadOutput.textContent = 'Artifact #' + result.id + ' attached';
       uploadInput.value = '';
     } catch (error) {
       uploadOutput.textContent = uploadError(error);
+      uploadButton.textContent = 'Retry file upload';
+      uploadButton.hidden = false;
     } finally {
       setMode('idle');
     }
+  }
+  upload.addEventListener('submit', event => {
+    event.preventDefault();
+    uploadSelectedFile();
   });
+  uploadInput.addEventListener('change', uploadSelectedFile);
 
   composer.addEventListener('submit', event => {
     if (mode !== 'idle') event.preventDefault();
@@ -132,6 +179,7 @@
     if (!file) return;
     photoFile = file;
     setMode('uploading');
+    uploadOutput.textContent = '';
     status.textContent = 'Uploading photo…';
     try {
       const result = await uploadArtifact(file);
@@ -181,6 +229,7 @@
     }
     if (mode !== 'idle') return;
     fallbackCamera.hidden = true;
+    uploadOutput.textContent = '';
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
       status.textContent = 'Browser recording needs HTTPS or localhost. You can choose an audio file from your device.';
       nativeAudio.click();
@@ -278,6 +327,7 @@
   photoButton.addEventListener('click', async () => {
     if (mode !== 'idle') return;
     fallbackCamera.hidden = true;
+    uploadOutput.textContent = '';
     if (mobile || !navigator.mediaDevices?.getUserMedia) {
       status.textContent = 'Choose or take a photo on your device.';
       nativePhoto.click();

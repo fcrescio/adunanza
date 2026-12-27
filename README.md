@@ -151,3 +151,10 @@ The new-thread and reply composers offer **Record audio** and **Take photo** alo
 - Publish with an optional caption. A post may contain only an artifact, and attached audio can be played directly in the conversation.
 
 Browser microphone and live webcam access require HTTPS or localhost and user permission. When recording is unavailable, the audio file picker is offered. Mobile camera capture uses the operating system picker and depends on device/browser support. Recordings and photos use the same authenticated artifact upload endpoint and configured upload-size limit as existing files.
+
+
+### Mobile navigation and composing
+
+The mobile board rail scrolls horizontally, with compact search and account controls in the header. In a long conversation the bottom shortcuts return to the board, jump to the latest messages or focus the reply composer. A new-reply count indicates activity while reading older posts, and **Quote** inserts a post reference into the current draft.
+
+The composer can attach files, recordings and photos directly. In JavaScript-enabled browsers selecting a file starts its upload; attached filenames appear as removable items in the draft. Removing an item disassociates it from the draft, while the immutable stored artifact remains available. The **Link existing artifacts** disclosure accepts existing IDs. Standard forms and links remain available without JavaScript.

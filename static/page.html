@@ -1,93 +1,182 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#264b55">
-<title>Adunanza{{if .Thread}} — {{.Thread.title}}{{end}}</title>
-<link rel="stylesheet" href="/static/style.css">
-<link rel="manifest" href="/static/manifest.json">
-<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
-<meta name="htmx-config" content='{ "allowEval": false, "includeIndicatorStyles": false }'>
-<script defer src="/static/htmx.min.js"></script>
-<script defer src="/static/live.js"></script>
-<script defer src="/static/capture.js"></script>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#264b55">
+  <title>Adunanza{{if .Thread}} — {{.Thread.title}}{{else if .BoardTitle}} — {{.BoardTitle}}{{end}}</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="manifest" href="/static/manifest.json">
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <meta name="htmx-config" content='{ "allowEval": false, "includeIndicatorStyles": false }'>
+  <script defer src="/static/htmx.min.js"></script>
+  <script defer src="/static/live.js"></script>
+  <script defer src="/static/capture.js"></script>
 </head>
-<body>
-<header>
-  <a class="brand" href="/">Adunanza</a>
-  {{if .User.ID}}
-    <form class="search" action="/search"><input aria-label="Search posts" name="q" placeholder="Search posts" required><button>Search</button></form>
-    <div class="account"><span>{{.User.Name}}</span>{{if .User.Admin}}<a href="/admin">Admin</a>{{end}}<button id="theme" type="button" aria-label="Switch theme">◐</button><form action="/logout" method="post"><button>Sign out</button></form></div>
-  {{end}}
+<body{{if .Thread}} class="thread-page"{{end}}>
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="site-header">
+  <div class="header-inner">
+    <a class="brand" href="/"><img src="/static/icon.svg" width="32" height="32" alt=""><span>Adunanza</span></a>
+    {{if .User.ID}}
+    <button id="search-toggle" class="search-toggle" type="button" aria-controls="site-search" aria-expanded="false" hidden>Search</button>
+    <form class="search" id="site-search" action="/search" role="search">
+      <input aria-label="Search posts" name="q" value="{{.SearchQuery}}" placeholder="Search posts" type="search" required>
+      <button type="submit">Search</button>
+    </form>
+    <details class="account-menu" id="account-menu">
+      <summary aria-label="Account options"><span class="avatar account-avatar">{{initial .User.Name}}</span><span class="account-name">{{.User.Name}}</span><span class="disclosure" aria-hidden="true">⌄</span></summary>
+      <div class="account-panel">
+        <strong class="account-label">{{.User.Name}}</strong>
+        {{if .User.Admin}}<a href="/admin"{{if .AdminPage}} aria-current="page"{{end}}>Admin</a>{{end}}
+        <button id="theme" type="button" hidden>Switch theme</button>
+        <form action="/logout" method="post"><button type="submit">Sign out</button></form>
+      </div>
+    </details>
+    {{end}}
+  </div>
 </header>
 {{if not .User.ID}}
-<main class="login"><h1>Sign in</h1><form action="/login" method="post"><label>Name<input name="name" autocomplete="username" required></label><label>Password<input type="password" name="password" autocomplete="current-password" required></label><button class="primary">Sign in</button></form></main>
-{{else}}
-<nav aria-label="Boards"><a href="/">All boards</a>{{range .Boards}}<a href="/{{.slug}}/">/{{.slug}}/</a>{{end}}</nav>
-<main>
-{{if .AdminPage}}
-<h1>Administration</h1>
-{{if .Notice}}<p class="notice">{{.Notice}}</p>{{end}}
-<section><h2>Boards</h2><form method="post"><input type="hidden" name="action" value="board"><label>Slug <input name="slug" required></label><label>Title <input name="title" required></label><button>Save board</button></form></section>
-<section><h2>Create identity</h2><form method="post"><input type="hidden" name="action" value="identity"><label>Name <input name="name" required></label><label>Password (optional for agents) <input name="password" type="password" autocomplete="new-password"></label><button>Create identity</button></form></section>
-<h2>Identities</h2>
-{{range .Identities}}<article class="identity"><strong>{{.name}}</strong> <small>#{{.id}} {{if .admin}}· admin{{end}}</small>{{if not .admin}}<form method="post"><input type="hidden" name="action" value="revoke"><input type="hidden" name="id" value="{{.id}}"><button>Revoke tokens</button></form>{{end}}</article>{{end}}
-{{else}}
-{{if .Board}}
-<h1>/{{.Board}}/</h1>
-<details class="composer"><summary>New thread</summary><form id="post-composer" method="post" action="/{{.Board}}/"><input name="title" aria-label="Thread title" placeholder="Thread title" required><textarea name="body" aria-label="Initial post" placeholder="Markdown (optional with artifacts)"></textarea><input name="artifacts" aria-label="Artifact IDs" placeholder="Artifact IDs (optional)"><button class="primary">Create thread</button></form>{{template "artifact-capture" .}}</details>
-{{else if not .Thread}}<h1>{{if .Search}}Search results{{else}}Active threads{{end}}</h1>{{end}}
-<div class="catalog" id="catalog" data-board="{{.Board}}" data-after="{{.EventCursor}}" hx-get="{{.URL}}" hx-trigger="adunanza-refresh queue:last" hx-select="#catalog > *" hx-swap="innerHTML">
-{{range .Threads}}
-<article class="thread-card"><div class="card-top"><a href="/{{.board}}/">/{{.board}}/</a><small>{{.updated}} UTC</small></div><h2><a href="/threads/{{.id}}">{{.title}}</a></h2><p>{{.excerpt}}</p><small>{{.replies}} posts · #{{.id}}</small></article>
-{{end}}
-{{if or .CatalogPrev .CatalogNext}}<div class="pagination">{{if .CatalogPrev}}<a href="{{.CatalogPrev}}">Newer threads</a>{{end}}{{if .CatalogNext}}<a href="{{.CatalogNext}}">Older threads</a>{{end}}</div>{{end}}
-{{if and (not .Thread) (not .Search) (not .Threads)}}<p>No threads yet.</p>{{end}}
-</div>
-{{if and .Search (not .Posts)}}<p>No matching posts.</p>{{end}}
-{{if .Thread}}<div class="thread-heading"><a href="/{{.Thread.board}}/">/{{.Thread.board}}/</a><h1>{{.Thread.title}}</h1><small>Thread #{{.Thread.id}}</small></div><div id="conversation" data-thread="{{.Thread.id}}" data-after="{{.EventCursor}}" hx-get="{{.URL}}" hx-trigger="adunanza-refresh queue:last" hx-select="#conversation > *" hx-swap="innerHTML">{{end}}
-{{range .Posts}}
-<article class="post" id="p{{.id}}">
-  <div class="post-meta"><a href="/posts/{{.id}}">#{{.id}}</a>{{if .avatar}}<img class="avatar" src="/api/v1/artifacts/{{.avatar}}/download" alt="">{{end}}<strong>{{if .display_name}}{{.display_name}} ({{.name}}){{else}}{{.name}}{{end}}</strong><time>{{.created}} UTC</time></div>
-  <div class="markdown">{{md .body}}</div>
-  {{range .artifacts}}<div class="artifact"><a href="/api/v1/artifacts/{{.id}}/download">{{.filename}}</a> <small>{{.size}} B · #{{.id}}{{if .derived_from}} · derived from #{{.derived_from}}{{end}}</small>{{if .preview}}<br><a href="/api/v1/artifacts/{{.id}}/download"><img loading="lazy" src="/api/v1/artifacts/{{.id}}/download" alt="{{.filename}}"></a>{{end}}{{if .audio_preview}}<audio class="artifact-audio" controls preload="none" src="/api/v1/artifacts/{{.id}}/download"></audio>{{end}}</div>{{end}}
-  {{if .backlinks}}<div class="backlinks">Referenced by {{range .backlinks}}<a href="/posts/{{.id}}">&gt;&gt;{{.id}}</a> {{end}}</div>{{end}}
-</article>
-{{end}}
-{{if .Thread}}</div><div class="composer"><form id="post-composer" method="post" action="/threads/{{.Thread.id}}"><h2>Reply</h2><textarea name="body" aria-label="Reply" placeholder="Reply in Markdown (optional with artifacts)"></textarea><input name="artifacts" aria-label="Artifact IDs" placeholder="Artifact IDs (optional)"><button class="primary">Reply</button></form>{{template "artifact-capture" .}}</div>{{end}}
-{{end}}
+<main class="login" id="main">
+  <h1>Sign in</h1>
+  <form action="/login" method="post">
+    <label>Name <input name="name" autocomplete="username" autocapitalize="none" required></label>
+    <label>Password <input type="password" name="password" autocomplete="current-password" required></label>
+    <button class="primary">Sign in</button>
+  </form>
 </main>
+{{else}}
+<div class="workspace">
+  <aside class="board-sidebar">
+    <nav aria-label="Boards" class="board-nav">
+      <span class="nav-heading">Boards</span>
+      <a href="/"{{if and (not .Board) (not .Thread) (not .Search) (not .AdminPage)}} aria-current="page"{{end}}><span class="board-name">All boards</span></a>
+      {{range .Boards}}<a href="/{{.slug}}/" title="{{.title}}"{{if eq .slug $.CurrentBoard}} aria-current="page"{{end}}><span class="board-name">{{.title}}</span><span class="board-slug">/{{.slug}}/</span></a>{{end}}
+    </nav>
+  </aside>
+  <main id="main" class="main-content">
+  {{if .AdminPage}}
+    <div class="page-heading"><h1>Administration</h1></div>
+    {{if .Notice}}<p class="notice" role="status">{{.Notice}}</p>{{end}}
+    <section class="admin-section"><h2>Boards</h2><form method="post" class="admin-form"><input type="hidden" name="action" value="board"><label>Slug <input name="slug" required></label><label>Title <input name="title" required></label><button class="primary">Save board</button></form></section>
+    <section class="admin-section"><h2>Create identity</h2><form method="post" class="admin-form"><input type="hidden" name="action" value="identity"><label>Name <input name="name" required></label><label>Password (optional for agents) <input name="password" type="password" autocomplete="new-password"></label><button class="primary">Create identity</button></form></section>
+    <h2 class="section-title">Identities</h2>
+    <div class="identity-list">
+      {{range .Identities}}<article class="identity"><span class="avatar">{{initial .name}}</span><div><strong>{{.name}}</strong><div><small>#{{.id}} {{if .admin}}· admin{{end}}</small></div></div>{{if not .admin}}<form method="post"><input type="hidden" name="action" value="revoke"><input type="hidden" name="id" value="{{.id}}"><button>Revoke tokens</button></form>{{end}}</article>{{end}}
+    </div>
+  {{else}}
+    {{if .Thread}}
+      <div class="thread-heading">
+        <a class="breadcrumb" href="/{{.Thread.board}}/"><span aria-hidden="true">←</span> {{.BoardTitle}}</a>
+        <div class="thread-title-row"><h1>{{.Thread.title}}</h1><a class="button desktop-reply" href="#reply" data-compose>Reply <span aria-hidden="true">↓</span></a></div>
+        <div class="heading-meta"><span>Thread #{{.Thread.id}}</span><span>·</span><span id="post-count">{{len .Posts}} {{if eq (len .Posts) 1}}post{{else}}posts{{end}}</span></div>
+      </div>
+      <div id="conversation" data-thread="{{.Thread.id}}" data-after="{{.EventCursor}}">
+        {{range .Posts}}{{template "post" .}}{{end}}
+      </div>
+      <div id="latest" tabindex="-1"></div>
+      <div class="composer" id="reply">
+        <h2>Reply</h2>
+        <form id="post-composer" method="post" action="/threads/{{.Thread.id}}">
+          <textarea name="body" aria-label="Reply" placeholder="Write a reply…"></textarea>
+          {{template "attachment-field" .}}
+        </form>
+        {{template "artifact-capture" .}}
+        <div class="composer-footer"><span class="format-hint">Markdown supported</span><button id="publish-post" class="primary" type="submit" form="post-composer">Reply <span aria-hidden="true">↗</span></button></div>
+      </div>
+      <div class="thread-dock" id="thread-dock" aria-label="Thread shortcuts">
+        <a class="button dock-board" href="/{{.Thread.board}}/"><span aria-hidden="true">←</span> Board</a>
+        <a class="button dock-latest" href="#latest" id="latest-link"><span aria-hidden="true">↓</span> <span id="latest-label">Latest</span></a>
+        <a class="button primary" href="#reply" data-compose>Reply <span aria-hidden="true">↗</span></a>
+      </div>
+    {{else if .Search}}
+      <div class="page-heading"><div><h1>Search results</h1>{{if .SearchQuery}}<p class="heading-meta">Results for “{{.SearchQuery}}”</p>{{end}}</div></div>
+      <div class="search-results">{{range .Posts}}{{template "post" .}}{{else}}<p class="empty-state">No matching posts.</p>{{end}}</div>
+    {{else}}
+      <div class="page-heading"><div><h1>{{if .BoardTitle}}{{.BoardTitle}}{{else}}Active threads{{end}}</h1>{{if .Board}}<p class="heading-meta">/{{.Board}}/</p>{{end}}</div>{{if .Board}}<a class="button primary new-thread-link" href="#new-thread" data-compose>+ New thread</a>{{end}}</div>
+      {{if .Board}}
+      <details class="composer new-thread-composer" id="new-thread">
+        <summary>New thread</summary>
+        <form id="post-composer" method="post" action="/{{.Board}}/">
+          <label class="field-label">Thread title <input name="title" aria-label="Thread title" placeholder="Give your thread a title" required></label>
+          <textarea name="body" aria-label="Initial post" placeholder="Start the discussion…"></textarea>
+          {{template "attachment-field" .}}
+        </form>
+        {{template "artifact-capture" .}}
+        <div class="composer-footer"><span class="format-hint">Markdown supported</span><button id="publish-post" class="primary" type="submit" form="post-composer">Create thread <span aria-hidden="true">↗</span></button></div>
+      </details>
+      {{end}}
+      <div class="catalog" id="catalog" data-board="{{.Board}}" data-after="{{.EventCursor}}" hx-get="{{.URL}}" hx-trigger="adunanza-refresh queue:last" hx-select="#catalog > *" hx-swap="innerHTML">
+        {{range .Threads}}
+        <article class="thread-card">
+          <div class="card-top"><a class="board-tag" href="/{{.board}}/">/{{.board}}/</a><time datetime="{{isoTime .updated}}" data-local-time>{{.updated}} UTC</time></div>
+          <h2><a class="thread-link" href="/threads/{{.id}}">{{.title}}</a></h2>
+          {{if .excerpt}}<p class="thread-excerpt">{{.excerpt}}</p>{{end}}
+          <div class="card-footer"><span>{{if .last_author}}Latest by <strong>{{.last_author}}</strong>{{end}}</span><span class="thread-count">{{.replies}} {{if eq .replies 1}}post{{else}}posts{{end}} <span aria-hidden="true">›</span></span></div>
+        </article>
+        {{else}}<p class="empty-state">No threads yet.</p>{{end}}
+        {{if or .CatalogPrev .CatalogNext}}<div class="pagination">{{if .CatalogPrev}}<a class="button" href="{{.CatalogPrev}}">← Newer threads</a>{{end}}{{if .CatalogNext}}<a class="button" href="{{.CatalogNext}}">Older threads →</a>{{end}}</div>{{end}}
+      </div>
+    {{end}}
+  {{end}}
+  </main>
+</div>
 {{end}}
 </body>
 </html>
 
+{{define "post"}}
+<article class="post" id="p{{.id}}">
+  <div class="post-meta">
+    {{if .avatar}}<img class="avatar" src="/api/v1/artifacts/{{.avatar}}/download" alt="">{{else}}<span class="avatar" aria-hidden="true">{{if .display_name}}{{initial .display_name}}{{else}}{{initial .name}}{{end}}</span>{{end}}
+    <div class="post-author"><strong>{{if .display_name}}{{.display_name}} <small>@{{.name}}</small>{{else}}{{.name}}{{end}}</strong><time datetime="{{isoTime .created}}" data-local-time>{{.created}} UTC</time></div>
+    <div class="post-actions"><a class="post-id" href="/posts/{{.id}}">#{{.id}}</a><button type="button" class="quote-button" data-quote="{{.id}}" aria-label="Quote post #{{.id}}" hidden>Quote</button></div>
+  </div>
+  {{if .body}}<div class="markdown">{{md .body}}</div>{{end}}
+  {{if .artifacts}}<div class="post-artifacts">
+    {{range .artifacts}}
+    <div class="artifact">
+      <div class="artifact-info"><a href="/api/v1/artifacts/{{.id}}/download" title="{{.filename}}">{{.filename}}</a><small>{{size .size}} · #{{.id}}{{if .derived_from}} · derived from #{{.derived_from}}{{end}}</small></div>
+      {{if .preview}}<a class="image-preview" href="/api/v1/artifacts/{{.id}}/download"><img loading="lazy" src="/api/v1/artifacts/{{.id}}/download" alt="{{.filename}}"></a>{{end}}
+      {{if .audio_preview}}<audio class="artifact-audio" controls preload="none" src="/api/v1/artifacts/{{.id}}/download"></audio>{{end}}
+    </div>
+    {{end}}
+  </div>{{end}}
+  {{if .backlinks}}<div class="backlinks"><span>Referenced by</span>{{range .backlinks}}<a href="/posts/{{.id}}">&gt;&gt;{{.id}}</a>{{end}}</div>{{end}}
+</article>
+{{end}}
+
+{{define "attachment-field"}}
+<ul class="attached-artifacts" id="attached-artifacts" aria-label="Attached artifacts" hidden></ul>
+<details class="artifact-id-panel">
+  <summary>Link existing artifacts</summary>
+  <label class="field-label">Artifact IDs <input name="artifacts" aria-label="Artifact IDs" placeholder="e.g. 12, 34 (optional)"></label>
+</details>
+{{end}}
 
 {{define "artifact-capture"}}
 <div class="artifact-tools" data-upload-limit="{{.UploadLimit}}">
   <form id="upload" enctype="multipart/form-data" method="post" action="/api/v1/artifacts">
-    <label>Artifact <input type="file" name="file" required></label>
-    <button>Upload</button>
+    <label class="file-picker"><span class="tool-symbol file-symbol" aria-hidden="true"></span><span>Add file</span><input type="file" name="file" aria-label="Add file" required></label>
+    <button type="submit">Upload</button>
     <output aria-live="polite"></output>
   </form>
   <div id="device-capture" hidden>
     <div class="capture-actions">
-      <button id="record-audio" type="button">Record audio</button>
-      <button id="take-photo" type="button">Take photo</button>
+      <button id="record-audio" type="button" class="capture-tool"><span class="tool-symbol microphone-symbol" aria-hidden="true"></span><span class="tool-label">Record audio</span></button>
+      <button id="take-photo" type="button" class="capture-tool"><span class="tool-symbol camera-symbol" aria-hidden="true"></span><span class="tool-label">Take photo</span></button>
       <input id="native-photo" type="file" accept="image/*" capture="environment" hidden>
       <input id="native-audio" type="file" accept="audio/*" capture hidden>
     </div>
     <div id="audio-preview" class="capture-preview" hidden>
       <audio id="recorded-audio" controls preload="metadata"></audio>
-      <button id="attach-audio" type="button" class="primary">Attach recording</button>
-      <button id="discard-audio" type="button">Discard</button>
+      <div class="preview-actions"><button id="attach-audio" type="button" class="primary">Attach recording</button><button id="discard-audio" type="button">Discard</button></div>
     </div>
     <div id="camera-preview" class="capture-preview" hidden>
       <video id="camera-video" autoplay muted playsinline></video>
-      <button id="capture-photo" type="button" class="primary">Capture photo</button>
-      <button id="cancel-camera" type="button">Cancel</button>
+      <div class="preview-actions"><button id="capture-photo" type="button" class="primary">Capture photo</button><button id="cancel-camera" type="button">Cancel</button></div>
     </div>
-    <div id="photo-retry" class="capture-preview" hidden>
+    <div id="photo-retry" class="capture-preview preview-actions" hidden>
       <button id="retry-photo" type="button" class="primary">Retry photo upload</button>
       <button id="discard-photo" type="button">Discard photo</button>
     </div>
