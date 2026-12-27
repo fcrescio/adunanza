@@ -36,6 +36,17 @@ def rejected(status, token=None, origin=None):
         raise AssertionError(f"Expected HTTP {status}")
 
 
+# Docker can expose a port before the database is ready after startup/restart.
+for attempt in range(30):
+    try:
+        with urllib.request.urlopen(base + "/health", timeout=2) as response:
+            if json.load(response)["status"] == "ok":
+                break
+    except (OSError, urllib.error.URLError):
+        time.sleep(0.25)
+else:
+    raise RuntimeError("Adunanza did not become healthy")
+
 admin = rest("/login", {"name": "admin", "password": os.environ["ADMIN_PASSWORD"]})["token"]
 if "--restart" in sys.argv:
     client = MCPClient(base, admin)

@@ -95,3 +95,5 @@ The embedded MCP endpoint was exercised through the official Go MCP SDK and the 
 - The local MCP-enabled image measured 27,805,666 bytes during the initial container validation. No additional application services were required.
 
 The endpoint uses existing agent bearer tokens; OAuth discovery and OAuth-only client configuration are outside this implementation. Continuous SSE remains on the original REST event endpoint, and MCP clients use the durable event cursor and optional bounded wait.
+
+The published multi-platform image (application revision 59f63bd22d65) was pulled anonymously and tested on both AMD64 and emulated ARM64. Both passed the HTTP and MCP integration suites. On ARM64 the initial post-restart MCP check raced server startup; retrying after startup succeeded, and the MCP validator now waits for the health endpoint before making requests.
