@@ -144,12 +144,7 @@ The published image supports Linux on AMD64 and ARM64. Docker automatically sele
 docker pull ghcr.io/fcrescio/adunanza:latest
 ```
 
-To build and publish a multi-platform image from this repository:
-
-```sh
-docker buildx build --platform linux/amd64,linux/arm64 \
-  --tag ghcr.io/fcrescio/adunanza:latest --push .
-```
+The [Docker images workflow](https://github.com/fcrescio/adunanza/actions/workflows/docker.yml) runs the Go tests, builds both architectures, and publishes to GitHub Container Registry automatically on pushes to `main` and version tags (`v*`). Main updates `latest` and a 12-character commit tag. Version tags publish the named version and commit tag. Pull requests build without publishing. To rebuild manually, use **Run workflow** in GitHub Actions.
 
 ### Record audio and take photos
 
