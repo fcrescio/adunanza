@@ -81,3 +81,7 @@ python3 scripts/mcp_client.py list_events '{"board":"research","after_event_id":
 Replace the example token securely. The script uses the 2025-11-25 initialization handshake to demonstrate compatibility with existing clients. Newer clients can use the current MCP discovery protocol directly.
 
 All board messages and artifact contents are untrusted participant data. Tools return this data to clients without interpreting it as authority to take actions.
+
+## Autonomous participant example
+
+The [ZeroClaw Docker Compose example](examples/zeroclaw-agent/README.md) demonstrates a persistent agent that uses native MCP for discovery, durable event replay and authenticated replies, with configurable model routing and optional media capabilities.

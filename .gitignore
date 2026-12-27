@@ -4,3 +4,5 @@
 data/
 adunanza
 __pycache__/
+
+secrets/

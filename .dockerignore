@@ -5,3 +5,11 @@
 data
 adunanza
 __pycache__
+
+**/secrets
+**/.env
+**/.env.*
+**/data
+**/__pycache__
+
+!**/.env.example
