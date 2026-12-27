@@ -28,6 +28,9 @@ const S = {
                        // più quello corrente esce dopo l'await
   _ownPost: null,      // id del post appena pubblicato, in volo nel
                        // compositore di risposta
+  _posting: false,     // il compositore sta pubblicando: le eco SSE
+                       // appendano ma non annunciano, per non
+                       // sovrascrivere la conferma «pubblicato»
 };
 
 const PAGE = 50;
@@ -618,9 +621,9 @@ function handleEventBlock(block) {
 function handleEventJson(ev) {
   if (S.view !== 'thread' || !S.thread || ev.thread !== S.thread.id || !ev.post) return;
   // Il post proprio è in volo nel compositore: la sua eco non va
-  // processata in parallelo. Se la GET del compositore fallisce, il
-  // cursore non è avanzato e l'eco — o il primo evento successivo —
-  // recupera il post da sé.
+  // processata in parallelo. Se la GET del compositore fallisce, il suo
+  // catch riapre la strada normale chiamando handleEventJson su questo
+  // stesso post (il segnaposto è già stato azzerato dal finally).
   if (ev.post === S._ownPost) return;
   // Eventi vecchi (post già caricati): aggiorna solo il cursore, senza richieste.
   if (ev.post <= S.lastPostId) return;
@@ -644,7 +647,11 @@ function handleEventJson(ev) {
     const article = renderPost(post);
     list.append(article);
     if (list.children.length > 200) list.firstElementChild.remove();
-    TTS.announcePost(post);
+    // Il compositore sta pubblicando: questa eco è quasi certamente il
+    // post proprio (il server trasmette prima di rispondere alla POST).
+    // Il post va a schermo ma tace: la conferma «pubblicato» del
+    // compositore non deve essere sovrascritta da «Nuovo post…».
+    if (!S._posting) TTS.announcePost(post);
   }).catch(err => { if (!err.sessionExpired) fail('Aggiornamento post: ' + err.message); });
 }
 
@@ -1020,6 +1027,15 @@ async function renderThread(fresh) {
           // POST (la vista potrebbe cambiare nel mezzo) sia al catch
           // (guardia di vista sull'errore). Fuori dal try per questo.
           const threadId = S.thread.id;
+          // Post proprio, se la POST riesce: il catch ne ha bisogno per
+          // riaprire la strada normale se la GET del post fallisce.
+          let own = null;
+          // Il compositore sta pubblicando: il server trasmette l'evento
+          // SSE prima di rispondere alla POST, quindi l'eco può arrivare
+          // e annunciare in parallelo — e la sua say() più tarda
+          // sovrascriverebbe «pubblicato» in #live. Con _posting attivo
+          // le eco appendano ma tacciono.
+          S._posting = true;
           try {
             const res = await api('/threads/' + threadId + '/posts', { method: 'POST', body: JSON.stringify({ body }) });
             ta.value = '';
@@ -1029,9 +1045,9 @@ async function renderThread(fresh) {
             const sameThread = S.thread && S.thread.id === threadId;
             // Segnaposto del post proprio: l'eco SSE non lo processa in
             // parallelo, e il cursore avanza solo dopo l'append. Se la
-            // GET del post fallisce, il cursore non è avanzato e l'eco —
-            // o il primo evento successivo — recupera il post da sé.
-            const own = res.post;
+            // GET del post fallisce, il catch riapre la strada normale
+            // (l'eco può essere già stata scartata da questo segnaposto).
+            own = res.post;
             S._ownPost = own;
             try {
               const post = await api('/posts/' + own);
@@ -1054,7 +1070,16 @@ async function renderThread(fresh) {
             // generazione: la paginazione avanza _renderGen senza
             // cambiare vista e zittirebbe un errore vero.
             if (S.view !== 'thread' || !S.thread || S.thread.id !== threadId) return;
+            // GET del post proprio fallita: l'eco nasce all'insert, prima
+            // che la POST risponda, quindi può essere già stata scartata
+            // dal segnaposto. Il finally ha già azzerato _ownPost e il
+            // cursore non è avanzato: si riapre la strada normale e il
+            // post si recupera da sé (il suo catch, se fallisce di nuovo,
+            // parla).
+            if (own) handleEventJson({ thread: threadId, post: own });
             fail(err.message);
+          } finally {
+            S._posting = false;
           }
           ta.disabled = false;
           ta.focus();
