@@ -36,6 +36,13 @@ func (a *app) web(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/static/sw.js" {
 			w.Header().Set("Service-Worker-Allowed", "/")
 		}
+		// I file del client non-vedente non hanno hash nel nome e gli
+		// asset embedded non portano validatori: senza questa direttiva
+		// i browser potrebbero servirsene una copia heuristicamente
+		// memorizzata, anche dopo una rebuild del binario.
+		if strings.HasPrefix(r.URL.Path, "/static/nonvisual.") {
+			w.Header().Set("Cache-Control", "no-cache")
+		}
 		http.FileServer(http.FS(assets)).ServeHTTP(w, r)
 		return
 	}
