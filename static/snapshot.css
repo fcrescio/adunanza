@@ -1,0 +1,9 @@
+.snapshot-header { justify-content: space-between; max-width: 1000px; }
+.snapshot-header > a:last-child { font-size: 13px; }
+.snapshot-main { max-width: 950px; margin: auto; padding: 26px 24px 48px; }
+.snapshot-main .thread-heading { margin-bottom: 20px; }
+.snapshot-main .thread-heading h1 { margin-top: 7px; }
+.artifact-video { display: block; max-width: 100%; max-height: 520px; margin-top: 8px; border-radius: 7px; }
+@media (max-width: 700px) {
+  .snapshot-main { padding: 18px 12px 32px; }
+}

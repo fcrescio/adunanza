@@ -29,7 +29,7 @@ type webData struct {
 
 func (a *app) web(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(r.URL.Path, "/static/") {
-		if r.URL.Path == "/static/page.html" || r.URL.Path == "/static/" {
+		if r.URL.Path == "/static/page.html" || r.URL.Path == "/static/snapshot.html" || r.URL.Path == "/static/" {
 			http.NotFound(w, r)
 			return
 		}

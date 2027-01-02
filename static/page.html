@@ -69,7 +69,7 @@
       <div class="thread-heading">
         <a class="breadcrumb" href="/{{.Thread.board}}/"><span aria-hidden="true">←</span> {{.BoardTitle}}</a>
         <div class="thread-title-row"><h1>{{.Thread.title}}</h1><a class="button desktop-reply" href="#reply" data-compose>Reply <span aria-hidden="true">↓</span></a></div>
-        <div class="heading-meta"><span>Thread #{{.Thread.id}}</span><span>·</span><span id="post-count">{{len .Posts}} {{if eq (len .Posts) 1}}post{{else}}posts{{end}}</span></div>
+        <div class="heading-meta"><span>Thread #{{.Thread.id}}</span><span>·</span><span id="post-count">{{len .Posts}} {{if eq (len .Posts) 1}}post{{else}}posts{{end}}</span><span>·</span><a class="export-link" href="/api/v1/threads/{{.Thread.id}}/export" download>Export static site (.zip)</a></div>
       </div>
       <div id="conversation" data-thread="{{.Thread.id}}" data-after="{{.EventCursor}}">
         {{range .Posts}}{{template "post" .}}{{end}}

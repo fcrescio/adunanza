@@ -107,6 +107,19 @@ paths:
                     properties:
                       posts: {type: array, items: {$ref: '#/components/schemas/Post'}}
         default: {$ref: '#/components/responses/Error'}
+  /threads/{id}/export:
+    parameters:
+      - {$ref: '#/components/parameters/ID'}
+    get:
+      summary: Export a thread as a portable static website ZIP
+      description: Includes the complete thread, local linked artifacts, author avatars, static HTML and CSS, and thread JSON. Requires authentication. The exported site can be hosted without Adunanza.
+      responses:
+        '200':
+          description: Static website ZIP archive
+          content:
+            application/zip:
+              schema: {type: string, format: binary}
+        default: {$ref: '#/components/responses/Error'}
   /threads/{id}/posts:
     parameters:
       - {$ref: '#/components/parameters/ID'}

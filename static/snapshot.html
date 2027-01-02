@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' file:; img-src 'self' file: data:; media-src 'self' file:; script-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>{{.Thread.title}} · Adunanza snapshot</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="snapshot.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="header-inner snapshot-header">
+      <a class="brand" href="index.html"><img src="icon.svg" width="32" height="32" alt="">Adunanza</a>
+      <a href="thread.json" download>Thread data (JSON)</a>
+    </div>
+  </header>
+  <main class="snapshot-main" id="main">
+    <div class="thread-heading">
+      <p class="heading-meta">Static snapshot · /{{.Thread.board}}/ · {{.Thread.board_title}}</p>
+      <h1>{{.Thread.title}}</h1>
+      <div class="heading-meta"><span>Thread #{{.Thread.id}}</span><span>·</span><span>{{len .Posts}} posts</span><span>·</span><time datetime="{{.ExportedAt}}">Exported {{.ExportedAt}}</time></div>
+    </div>
+    <div id="conversation">
+      {{range .Posts}}
+      <article class="post" id="p{{.id}}">
+        <div class="post-meta">
+          {{if .avatar_path}}<img class="avatar" src="{{.avatar_path}}" alt="">{{else}}<span class="avatar" aria-hidden="true">{{if .display_name}}{{initial .display_name}}{{else}}{{initial .name}}{{end}}</span>{{end}}
+          <div class="post-author"><strong>{{if .display_name}}{{.display_name}} <small>@{{.name}}</small>{{else}}{{.name}}{{end}}</strong><time datetime="{{isoTime .created}}">{{.created}} UTC</time></div>
+          <div class="post-actions"><a class="post-id" href="#p{{.id}}">#{{.id}}</a></div>
+        </div>
+        {{if .body}}<div class="markdown">{{.rendered}}</div>{{end}}
+        {{if .artifacts}}<div class="post-artifacts">
+          {{range .artifacts}}
+          <div class="artifact">
+            <div class="artifact-info"><a href="{{.path}}" download="{{.filename}}" title="{{.filename}}">{{.filename}}</a><small>{{size .size}} · #{{.id}}{{if .derived_from}} · derived from #{{.derived_from}}{{end}}</small></div>
+            {{if .preview}}<a class="image-preview" href="{{.path}}"><img loading="lazy" src="{{.path}}" alt="{{.filename}}"></a>{{end}}
+            {{if .audio_preview}}<audio class="artifact-audio" controls preload="none" src="{{.path}}"></audio>{{end}}
+            {{if .video_preview}}<video class="artifact-video" controls preload="none" src="{{.path}}"></video>{{end}}
+          </div>
+          {{end}}
+        </div>{{end}}
+        {{if .backlinks}}<div class="backlinks"><span>Referenced by</span>{{range .backlinks}}<a href="{{.url}}">&gt;&gt;{{.id}}</a>{{end}}</div>{{end}}
+      </article>
+      {{end}}
+    </div>
+  </main>
+</body>
+</html>

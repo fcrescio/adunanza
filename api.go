@@ -15,8 +15,17 @@ import (
 var slugPattern = regexp.MustCompile("^[a-z0-9][a-z0-9_-]{0,39}$")
 
 func number(s string) int64 { n, _ := strconv.ParseInt(s, 10, 64); return n }
+
+type rowQuerier interface {
+	Query(string, ...any) (*sql.Rows, error)
+}
+
 func (a *app) rows(query string, args ...any) ([]map[string]any, error) {
-	rows, err := a.db.Query(query, args...)
+	return queryRows(a.db, query, args...)
+}
+
+func queryRows(db rowQuerier, query string, args ...any) ([]map[string]any, error) {
+	rows, err := db.Query(query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -225,6 +234,10 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	case "threads":
+		if len(p) == 3 && p[2] == "export" && get {
+			a.exportThread(w, r, number(p[1]))
+			return
+		}
 		if len(p) == 2 && get {
 			value, err := a.threadDetails(number(p[1]), after, limit)
 			detailResponse(w, value, err, "Thread not found")
@@ -453,8 +466,12 @@ func (l *rateLimiter) allow(key string, limit int) bool {
 	return true
 }
 func (a *app) enrichPosts(posts []map[string]any) error {
+	return enrichPosts(a.db, posts)
+}
+
+func enrichPosts(db rowQuerier, posts []map[string]any) error {
 	for _, post := range posts {
-		arts, e := a.rows("SELECT a.* FROM artifacts a JOIN post_artifacts pa ON pa.artifact=a.id WHERE pa.post=? ORDER BY a.id", post["id"])
+		arts, e := queryRows(db, "SELECT a.* FROM artifacts a JOIN post_artifacts pa ON pa.artifact=a.id WHERE pa.post=? ORDER BY a.id", post["id"])
 		if e != nil {
 			return e
 		}
@@ -468,7 +485,7 @@ func (a *app) enrichPosts(posts []map[string]any) error {
 			}
 		}
 		post["artifacts"] = arts
-		backlinks, e := a.rows("SELECT p.id,p.thread FROM post_references r JOIN posts p ON p.id=r.source WHERE r.target=? ORDER BY p.id", post["id"])
+		backlinks, e := queryRows(db, "SELECT p.id,p.thread FROM post_references r JOIN posts p ON p.id=r.source WHERE r.target=? ORDER BY p.id", post["id"])
 		if e != nil {
 			return e
 		}
